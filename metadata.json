@@ -2,5 +2,7 @@
   "name": "TaskHarbor",
   "description": "A full-stack micro-task marketplace and escrow workspace built for workers and employers, ready for Cloudflare Workers and D1.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

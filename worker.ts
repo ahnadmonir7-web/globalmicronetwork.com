@@ -6,7 +6,7 @@ interface AssetsFetcher {
 }
 
 interface WorkerEnv {
-  DB: D1Database;
+  DB?: D1Database;
   ASSETS: AssetsFetcher;
   SESSION_SECRET?: string;
   ADMIN_PASSCODE?: string;
@@ -18,6 +18,15 @@ export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
+      if (!env.DB) {
+        return Response.json(
+          {
+            error:
+              'Cloudflare D1 binding "DB" is not attached yet. Attach a D1 database named "DB" in Cloudflare Workers Settings -> Bindings or redeploy with wrangler.jsonc.',
+          },
+          { status: 503 }
+        );
+      }
       return api.fetch(request, {
         DB: env.DB,
         SESSION_SECRET: env.SESSION_SECRET,
