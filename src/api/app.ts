@@ -638,23 +638,6 @@ export function createApiApp() {
     return c.json({ token, user: sanitizeUser(user) });
   });
 
-  app.post('/api/auth/demo', async (c) => {
-    const demoUser = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
-      .bind('usr_demo_worker')
-      .first<UserRow>();
-
-    if (!demoUser) {
-      return c.json({ error: 'Demo workspace is unavailable.' }, 404);
-    }
-    if (demoUser.is_suspended === 1) {
-      return c.json({ error: 'Demo workspace is suspended.' }, 403);
-    }
-
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
-    const token = await signSessionToken(demoUser.id, demoUser.username, secret);
-    return c.json({ token, user: sanitizeUser(demoUser) });
-  });
-
   app.post('/api/auth/forgot-password', async (c) => {
     let body: Record<string, unknown>;
     try {

@@ -25,10 +25,9 @@ import {
   Users,
   Wallet,
   X,
-  Zap,
 } from 'lucide-react';
 import { apiRequest, formatCents, isSafeHttpUrl } from '../lib/api';
-import type { BootstrapPayload, UserProfile } from '../types';
+import type { BootstrapPayload } from '../types';
 
 export type PublicPage =
   | 'home'
@@ -44,7 +43,6 @@ export type PublicPage =
 interface PublicLandingViewProps {
   bootstrap: BootstrapPayload | null;
   onOpenAuth: (mode: 'login' | 'register' | 'admin') => void;
-  onAuthenticated: (token: string, user: UserProfile) => void;
 }
 
 const WORKER_STEPS = [
@@ -112,12 +110,9 @@ const EMPLOYER_STEPS = [
 export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
   bootstrap,
   onOpenAuth,
-  onAuthenticated,
 }) => {
   const [page, setPage] = useState<PublicPage>('home');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [demoLoading, setDemoLoading] = useState(false);
-  const [demoError, setDemoError] = useState<string | null>(null);
   const [bannerFailed, setBannerFailed] = useState(false);
 
   // Jobs filter state
@@ -214,21 +209,6 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
   const handleOpenCategoryJobs = (categoryName: string) => {
     setSelectedCategory(categoryName);
     navigateTo('jobs');
-  };
-
-  const handleDemoWorkspace = async () => {
-    setDemoError(null);
-    setDemoLoading(true);
-    try {
-      const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/demo', {
-        method: 'POST',
-      });
-      onAuthenticated(res.token, res.user);
-    } catch (err) {
-      setDemoError(err instanceof Error ? err.message : 'Unable to launch demo workspace.');
-    } finally {
-      setDemoLoading(false);
-    }
   };
 
   const handleContactSubmit = async (e: React.FormEvent) => {
@@ -423,15 +403,6 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
                     {heroSubtitle}
                   </p>
 
-                  {demoError && (
-                    <div
-                      role="alert"
-                      className="px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 max-w-lg"
-                    >
-                      {demoError}
-                    </div>
-                  )}
-
                   <div className="flex flex-wrap items-center gap-3 pt-1">
                     <button
                       type="button"
@@ -453,12 +424,10 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
 
                     <button
                       type="button"
-                      disabled={demoLoading}
-                      onClick={handleDemoWorkspace}
-                      className="px-5 py-3 rounded-lg bg-white/90 hover:bg-white text-sky-950 border border-white font-semibold text-sm shadow-sm transition-all inline-flex items-center gap-2 disabled:opacity-60 whitespace-nowrap"
+                      onClick={() => onOpenAuth('login')}
+                      className="px-5 py-3 rounded-lg bg-white/90 hover:bg-white text-sky-950 border border-white font-semibold text-sm shadow-sm transition-all inline-flex items-center gap-2 whitespace-nowrap"
                     >
-                      <Zap className="w-4 h-4 text-amber-500" />
-                      <span>{demoLoading ? 'Opening Demo...' : 'Try Demo Workspace'}</span>
+                      <span>Member Sign In</span>
                     </button>
                   </div>
 

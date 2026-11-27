@@ -135,21 +135,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
-  const handleDemoLogin = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await apiRequest<{ token: string; user: UserProfile }>('/api/auth/demo', {
-        method: 'POST',
-      });
-      onAuthenticated(res.token, res.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Demo workspace unavailable.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleForgot = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -348,15 +333,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                 </div>
 
                 <div className="space-y-2.5">
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={handleDemoLogin}
-                    className="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm transition-all whitespace-nowrap"
-                  >
-                    Explore Demo Workspace
-                  </button>
-
                   <button
                     type="button"
                     onClick={() => switchMode('register')}

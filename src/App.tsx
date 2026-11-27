@@ -174,7 +174,6 @@ export default function App() {
             setUnauthView('auth');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
-          onAuthenticated={handleAuthenticated}
         />
       );
     }

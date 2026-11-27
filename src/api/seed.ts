@@ -252,7 +252,15 @@ async function runSeed(db: D1Database): Promise<void> {
 
   // 5. Seed initial marketplace accounts & sample data only on fresh install
   const existingUser = await db.prepare('SELECT id FROM users LIMIT 1').first();
-  if (existingUser) return;
+  if (existingUser) {
+    // Clean up legacy demo worker account if previously seeded
+    await db.prepare("DELETE FROM bookings WHERE id = 'bkg_demo_1'").run();
+    await db.prepare("DELETE FROM deposits WHERE id IN ('dep_demo_1', 'dep_demo_pending')").run();
+    await db.prepare("DELETE FROM withdrawals WHERE id = 'wd_demo_pending'").run();
+    await db.prepare("DELETE FROM support_messages WHERE id = 'sup_demo_1'").run();
+    await db.prepare("DELETE FROM users WHERE id = 'usr_demo_worker' AND is_demo = 1").run();
+    return;
+  }
 
   const randomBytes = new Uint8Array(16);
   globalThis.crypto.getRandomValues(randomBytes);
@@ -261,7 +269,6 @@ async function runSeed(db: D1Database): Promise<void> {
     .join('');
 
   const opsHash = await hashPassword(opsSecret);
-  const demoHash = await hashPassword(`${opsSecret}-demo`);
 
   await db
     .prepare(
@@ -270,35 +277,15 @@ async function runSeed(db: D1Database): Promise<void> {
     )
     .bind(
       'usr_harbor_ops',
-      'Harbor Marketplace Ops',
-      'harbor_ops',
-      'ops@taskharbor.example',
+      'GlobalMicroNetwork Operations',
+      'gmn_ops',
+      'ops@globalmicronetwork.com',
       opsHash,
       'United States',
       null,
-      'HARBOROPS',
+      'GMNOPS01',
       250000,
       0,
-      now
-    )
-    .run();
-
-  await db
-    .prepare(
-      `INSERT INTO users (id, full_name, username, email, password_hash, country, referrer_id, referral_code, available_balance_cents, withdrawal_balance_cents, role, is_suspended, is_demo, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user', 0, 1, ?)`
-    )
-    .bind(
-      'usr_demo_worker',
-      'Maya Lin',
-      'maya_demo',
-      'maya.demo@taskharbor.example',
-      demoHash,
-      'Canada',
-      'usr_harbor_ops',
-      'MAYADEMO1',
-      2500,
-      1450,
       now
     )
     .run();
@@ -409,68 +396,6 @@ async function runSeed(db: D1Database): Promise<void> {
       )
       .run();
   }
-
-  await db
-    .prepare(
-      `INSERT INTO bookings (id, job_id, worker_id, status, proof_text, proof_url, review_note, booked_at, submitted_at, reviewed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      'bkg_demo_1',
-      'job_qa_checkout',
-      'usr_demo_worker',
-      'approved',
-      'Tested on 375x812 viewport. Cart summary and sticky checkout button aligned cleanly with zero horizontal overflow.',
-      'https://example.com/report/375px',
-      'Clear and accurate verification.',
-      now,
-      now,
-      now
-    )
-    .run();
-
-  await db
-    .prepare(
-      `INSERT INTO deposits (id, user_id, method, amount_cents, reference_code, proof_note, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind('dep_demo_1', 'usr_demo_worker', 'Instant Sandbox Credit', 2500, 'SBX-904218', 'Initial workspace deposit', 'completed', now)
-    .run();
-
-  await db
-    .prepare(
-      `INSERT INTO deposits (id, user_id, method, amount_cents, reference_code, proof_note, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind('dep_demo_pending', 'usr_demo_worker', 'Bank Transfer (Manual)', 5000, 'WIRE-77821', 'Sent from checking account ending 4421', 'pending', now)
-    .run();
-
-  await db
-    .prepare(
-      `INSERT INTO withdrawals (id, user_id, method, destination, amount_cents, fee_cents, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind('wd_demo_pending', 'usr_demo_worker', 'PayPal', 'maya.lin@example.com', 500, 10, 'pending', now)
-    .run();
-
-  await db
-    .prepare(
-      `INSERT INTO support_messages (id, user_id, subject, category, body, reply_body, status, is_read, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      'sup_demo_1',
-      'usr_demo_worker',
-      'Welcome to globalmicronetwork.com Payouts',
-      'Billing & Payouts',
-      'How quickly do approved tasks move into my Withdrawal Balance?',
-      'Once an employer approves your proof submission (or immediately on instant-verified tasks), funds credit directly to your Withdrawal Balance.',
-      'answered',
-      0,
-      now,
-      now
-    )
-    .run();
 
   await db
     .prepare(
