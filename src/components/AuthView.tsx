@@ -18,11 +18,13 @@ import {
 import { apiRequest } from '../lib/api';
 import type { BootstrapPayload, UserProfile } from '../types';
 
-export type AuthMode = 'login' | 'register' | 'forgot' | 'admin';
+export type AuthMode = 'login' | 'register' | 'forgot';
 
 interface AuthViewProps {
   bootstrap: BootstrapPayload | null;
+  portal?: 'user' | 'admin';
   initialMode?: AuthMode;
+  initialReferrer?: string;
   onBackToHome?: () => void;
   onAuthenticated: (token: string, user: UserProfile) => void;
   onRefreshBootstrap: () => void;
@@ -45,12 +47,15 @@ const COUNTRIES = [
 
 export const AuthView: React.FC<AuthViewProps> = ({
   bootstrap,
+  portal = 'user',
   initialMode = 'login',
+  initialReferrer = '',
   onBackToHome,
   onAuthenticated,
   onRefreshBootstrap,
 }) => {
   const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [adminLoginType, setAdminLoginType] = useState<'credentials' | 'passcode'>('credentials');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -68,12 +73,14 @@ export const AuthView: React.FC<AuthViewProps> = ({
   const [regPassword, setRegPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [country, setCountry] = useState('');
-  const [referrer, setReferrer] = useState('');
+  const [referrer, setReferrer] = useState(initialReferrer);
 
   // Forgot password field
   const [forgotEmail, setForgotEmail] = useState('');
 
-  // Admin claim / passcode fields
+  // Admin credential & claim fields
+  const [adminIdentifier, setAdminIdentifier] = useState('');
+  const [adminLoginPassword, setAdminLoginPassword] = useState('');
   const [adminFullName, setAdminFullName] = useState('');
   const [adminUsername, setAdminUsername] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
@@ -196,6 +203,23 @@ export const AuthView: React.FC<AuthViewProps> = ({
     }
   };
 
+  const handleAdminCredentialLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await apiRequest<{ token: string; user: UserProfile }>('/api/admin/login', {
+        method: 'POST',
+        body: { identifier: adminIdentifier, password: adminLoginPassword },
+      });
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Administrator sign in failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen relative overflow-hidden bg-gradient-to-br from-sky-300 via-cyan-200 to-emerald-200 flex items-center justify-center p-4 sm:p-8">
       {/* Soft atmospheric light blooms */}
@@ -269,7 +293,202 @@ export const AuthView: React.FC<AuthViewProps> = ({
               </div>
             )}
 
-            {mode === 'login' && (
+            {portal === 'admin' ? (
+              <>
+                {!bootstrap?.admin_claimed && !bootstrap?.admin_passcode_configured ? (
+                  <>
+                    <div className="text-center mb-4">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 mb-1">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                        <span>Initial Server Setup</span>
+                      </div>
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        Create Sole Administrator Account
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-1">
+                        This one-time setup locks permanently once an administrator is created.
+                      </p>
+                    </div>
+
+                    <form onSubmit={handleAdminClaim} className="space-y-3">
+                      <input
+                        id="adm-name"
+                        type="text"
+                        required
+                        value={adminFullName}
+                        onChange={(e) => setAdminFullName(e.target.value)}
+                        placeholder="Administrator Full Name"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
+                      />
+                      <input
+                        id="adm-user"
+                        type="text"
+                        required
+                        value={adminUsername}
+                        onChange={(e) => setAdminUsername(e.target.value)}
+                        placeholder="Admin Username"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
+                      />
+                      <input
+                        id="adm-email"
+                        type="email"
+                        required
+                        value={adminEmail}
+                        onChange={(e) => setAdminEmail(e.target.value)}
+                        placeholder="Admin Email"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
+                      />
+                      <input
+                        id="adm-pass"
+                        type="password"
+                        required
+                        minLength={8}
+                        value={adminPassword}
+                        onChange={(e) => setAdminPassword(e.target.value)}
+                        placeholder="Strong Password (min 8 characters)"
+                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
+                      />
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm"
+                      >
+                        {loading ? 'Creating Admin...' : 'Setup & Lock Admin Console'}
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-center mb-4">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 mb-1">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                        <span>Restricted Administrator Portal</span>
+                      </div>
+                      <h2 className="text-sm font-semibold text-slate-900">
+                        Sign in with Administrator Account
+                      </h2>
+                    </div>
+
+                    {bootstrap?.admin_passcode_configured && (
+                      <div className="grid grid-cols-2 gap-1.5 p-1 bg-white/75 border border-white rounded-lg mb-4">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminLoginType('credentials');
+                            setError(null);
+                          }}
+                          className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                            adminLoginType === 'credentials'
+                              ? 'bg-sky-600 text-white shadow-xs'
+                              : 'text-sky-950 hover:bg-white'
+                          }`}
+                        >
+                          Credentials
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminLoginType('passcode');
+                            setError(null);
+                          }}
+                          className={`py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                            adminLoginType === 'passcode'
+                              ? 'bg-sky-600 text-white shadow-xs'
+                              : 'text-sky-950 hover:bg-white'
+                          }`}
+                        >
+                          Passcode
+                        </button>
+                      </div>
+                    )}
+
+                    {adminLoginType === 'passcode' && bootstrap?.admin_passcode_configured ? (
+                      <form onSubmit={handleAdminPasscode} className="space-y-3.5">
+                        <div className="flex rounded-lg overflow-hidden bg-white border border-sky-200/90 shadow-xs focus-within:ring-2 focus-within:ring-sky-500/35">
+                          <input
+                            id="admin-passcode"
+                            type="password"
+                            required
+                            value={adminPasscode}
+                            onChange={(e) => setAdminPasscode(e.target.value)}
+                            placeholder="Enter ADMIN_PASSCODE"
+                            aria-label="Admin Passcode"
+                            className="flex-1 px-3.5 py-2.5 text-sm bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                          />
+                          <span className="w-11 flex items-center justify-center bg-sky-50 border-l border-sky-100 text-sky-700 shrink-0">
+                            <KeyRound className="w-4 h-4" />
+                          </span>
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm transition-all"
+                        >
+                          {loading ? 'Verifying...' : 'Open Admin Console'}
+                        </button>
+                      </form>
+                    ) : (
+                      <form onSubmit={handleAdminCredentialLogin} className="space-y-3.5">
+                        <div className="flex rounded-lg overflow-hidden bg-white border border-sky-200/90 shadow-xs focus-within:ring-2 focus-within:ring-sky-500/35">
+                          <input
+                            id="adm-login-id"
+                            type="text"
+                            required
+                            autoComplete="username"
+                            value={adminIdentifier}
+                            onChange={(e) => setAdminIdentifier(e.target.value)}
+                            placeholder="Admin Username or Email"
+                            aria-label="Admin Username or Email"
+                            className="flex-1 px-3.5 py-2.5 text-sm bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                          />
+                          <span className="w-11 flex items-center justify-center bg-sky-50 border-l border-sky-100 text-sky-700 shrink-0">
+                            <ShieldCheck className="w-4 h-4" />
+                          </span>
+                        </div>
+
+                        <div className="flex rounded-lg overflow-hidden bg-white border border-sky-200/90 shadow-xs focus-within:ring-2 focus-within:ring-sky-500/35">
+                          <input
+                            id="adm-login-pass"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            autoComplete="current-password"
+                            value={adminLoginPassword}
+                            onChange={(e) => setAdminLoginPassword(e.target.value)}
+                            placeholder="Admin Password"
+                            aria-label="Admin Password"
+                            className="flex-1 px-3.5 py-2.5 text-sm bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((prev) => !prev)}
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
+                            className="px-2.5 text-slate-400 hover:text-slate-700 bg-white"
+                          >
+                            {showPassword ? (
+                              <EyeOff className="w-4 h-4" />
+                            ) : (
+                              <Eye className="w-4 h-4" />
+                            )}
+                          </button>
+                          <span className="w-11 flex items-center justify-center bg-sky-50 border-l border-sky-100 text-sky-700 shrink-0">
+                            <Lock className="w-4 h-4" />
+                          </span>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm transition-all flex items-center justify-center gap-2"
+                        >
+                          <span>{loading ? 'Verifying...' : 'Sign In to Admin Console'}</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
+                      </form>
+                    )}
+                  </>
+                )}
+              </>
+            ) : mode === 'login' && (
               <>
                 <h2 className="text-center text-sm font-semibold text-slate-900 mb-5">
                   Sign in to your account
@@ -338,26 +557,16 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     onClick={() => switchMode('register')}
                     className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-500 to-cyan-500 hover:from-sky-600 hover:to-cyan-600 text-white text-sm font-semibold rounded-lg shadow-sm transition-all whitespace-nowrap"
                   >
-                    Sign Up
+                    Create Free Account
                   </button>
 
-                  <div className="grid grid-cols-2 gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => switchMode('forgot')}
-                      className="py-2 px-3 bg-white/85 hover:bg-white text-sky-900 border border-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
-                    >
-                      Forgot Password ?
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => switchMode('admin')}
-                      className="py-2 px-3 bg-white/85 hover:bg-white text-sky-900 border border-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-                      <span>Admin Access</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    className="w-full py-2 px-3 bg-white/85 hover:bg-white text-sky-900 border border-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    Forgot Password ?
+                  </button>
                 </div>
               </>
             )}
@@ -508,7 +717,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
               </>
             )}
 
-            {mode === 'forgot' && (
+            {portal === 'user' && mode === 'forgot' && (
               <>
                 <h2 className="text-center text-sm font-semibold text-slate-900 mb-1">
                   Reset your password
@@ -542,128 +751,6 @@ export const AuthView: React.FC<AuthViewProps> = ({
                     {loading ? 'Submitting...' : 'Request Recovery'}
                   </button>
                 </form>
-
-                <button
-                  type="button"
-                  onClick={() => switchMode('login')}
-                  className="mt-3 w-full py-2 px-3 bg-white/85 hover:bg-white text-sky-900 border border-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to Sign In</span>
-                </button>
-              </>
-            )}
-
-            {mode === 'admin' && (
-              <>
-                {bootstrap?.admin_passcode_configured ? (
-                  <>
-                    <div className="text-center mb-4">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 mb-1">
-                        <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                        <span>Administrator Console</span>
-                      </div>
-                      <h2 className="text-sm font-semibold text-slate-900">
-                        Admin Passcode Sign In
-                      </h2>
-                    </div>
-
-                    <form onSubmit={handleAdminPasscode} className="space-y-3.5">
-                      <div className="flex rounded-lg overflow-hidden bg-white border border-sky-200/90 shadow-xs focus-within:ring-2 focus-within:ring-sky-500/35">
-                        <input
-                          id="admin-passcode"
-                          type="password"
-                          required
-                          value={adminPasscode}
-                          onChange={(e) => setAdminPasscode(e.target.value)}
-                          placeholder="Enter ADMIN_PASSCODE"
-                          aria-label="Admin Passcode"
-                          className="flex-1 px-3.5 py-2.5 text-sm bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none"
-                        />
-                        <span className="w-11 flex items-center justify-center bg-sky-50 border-l border-sky-100 text-sky-700 shrink-0">
-                          <KeyRound className="w-4 h-4" />
-                        </span>
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm transition-all"
-                      >
-                        {loading ? 'Verifying...' : 'Open Admin Console'}
-                      </button>
-                    </form>
-                  </>
-                ) : !bootstrap?.admin_claimed ? (
-                  <>
-                    <div className="text-center mb-4">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 mb-1">
-                        <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                        <span>First-Run Setup</span>
-                      </div>
-                      <h2 className="text-sm font-semibold text-slate-900">Claim Admin Account</h2>
-                    </div>
-
-                    <form onSubmit={handleAdminClaim} className="space-y-3">
-                      <input
-                        id="adm-name"
-                        type="text"
-                        required
-                        value={adminFullName}
-                        onChange={(e) => setAdminFullName(e.target.value)}
-                        placeholder="Full Name"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
-                      />
-                      <input
-                        id="adm-user"
-                        type="text"
-                        required
-                        value={adminUsername}
-                        onChange={(e) => setAdminUsername(e.target.value)}
-                        placeholder="Admin Username"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
-                      />
-                      <input
-                        id="adm-email"
-                        type="email"
-                        required
-                        value={adminEmail}
-                        onChange={(e) => setAdminEmail(e.target.value)}
-                        placeholder="Admin Email"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
-                      />
-                      <input
-                        id="adm-pass"
-                        type="password"
-                        required
-                        minLength={8}
-                        value={adminPassword}
-                        onChange={(e) => setAdminPassword(e.target.value)}
-                        placeholder="Password (min 8 characters)"
-                        className="w-full px-3.5 py-2 text-sm bg-white border border-sky-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/35"
-                      />
-                      <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full py-2.5 px-4 bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-700 hover:to-cyan-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-sm"
-                      >
-                        {loading ? 'Creating Admin...' : 'Claim Admin Console'}
-                      </button>
-                    </form>
-                  </>
-                ) : (
-                  <div className="space-y-4 text-center">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900">
-                      <ShieldCheck className="w-4 h-4 text-emerald-700" />
-                      <span>Admin Console Active</span>
-                    </div>
-                    <h2 className="text-base font-semibold text-slate-900">
-                      Administrator Account Claimed
-                    </h2>
-                    <p className="text-xs text-slate-700 leading-relaxed">
-                      Sign in with your administrator username and password on the Sign In screen.
-                    </p>
-                  </div>
-                )}
 
                 <button
                   type="button"

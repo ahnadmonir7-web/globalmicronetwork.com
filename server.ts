@@ -1,23 +1,62 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './src/api/app.ts';
 import { createNodeSqliteD1 } from './src/api/node-sqlite-adapter.ts';
 
+function resolveVpsSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+
+  const secretFile = path.resolve(process.cwd(), 'data/.session_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const saved = fs.readFileSync(secretFile, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const dir = path.dirname(secretFile);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+
   const port = Number(process.env.PORT || 3000);
-  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(process.cwd(), 'dist');
+  const distIndex = path.join(distDir, 'index.html');
+  const isProd =
+    process.env.NODE_ENV === 'production' ||
+    (process.env.npm_lifecycle_event === 'start' && fs.existsSync(distIndex));
 
   const db = createNodeSqliteD1();
   const api = createApiApp();
+  const sessionSecret = resolveVpsSessionSecret();
+
+  if (isProd && !process.env.SESSION_SECRET) {
+    console.warn(
+      '[security] SESSION_SECRET not set in environment; using persistent secret in data/.session_secret.'
+    );
+  }
 
   app.use('/api', async (req, res, next) => {
     try {
-      const origin = `${req.protocol}://${req.get('host') || 'localhost:3000'}`;
-      const url = new URL(req.originalUrl, origin);
+      const forwardedProto = req.get('x-forwarded-proto')?.split(',')[0]?.trim();
+      const protocol = forwardedProto || req.protocol || 'http';
+      const host = req.get('x-forwarded-host') || req.get('host') || `localhost:${port}`;
+      const url = new URL(req.originalUrl, `${protocol}://${host}`);
 
       const headers = new Headers();
       for (const [key, value] of Object.entries(req.headers)) {
@@ -47,7 +86,7 @@ async function startServer() {
 
       const webResponse = await api.fetch(webRequest, {
         DB: db,
-        SESSION_SECRET: process.env.SESSION_SECRET,
+        SESSION_SECRET: sessionSecret,
         ADMIN_PASSCODE: process.env.ADMIN_PASSCODE,
       });
 
@@ -65,27 +104,41 @@ async function startServer() {
   });
 
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      const indexPath = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexPath)) {
-        res.sendFile(indexPath);
+      if (fs.existsSync(distIndex)) {
+        res.sendFile(distIndex);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');
       }
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`TaskHarbor server running at http://0.0.0.0:${port}`);
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(
+      `globalmicronetwork.com server running on http://0.0.0.0:${port} (${
+        isProd ? 'production' : 'development'
+      })`
+    );
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer();

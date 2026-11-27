@@ -638,6 +638,51 @@ export function createApiApp() {
     return c.json({ token, user: sanitizeUser(user) });
   });
 
+  // Dedicated Admin Portal sign-in (strictly requires role === 'admin')
+  app.post('/api/admin/login', async (c) => {
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    const identifier =
+      typeof body.identifier === 'string' ? body.identifier.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!identifier || !password) {
+      return c.json({ error: 'Admin username/email and password are required.' }, 400);
+    }
+
+    const user = await c.env.DB.prepare(
+      'SELECT * FROM users WHERE lower(username) = ? OR lower(email) = ?'
+    )
+      .bind(identifier, identifier)
+      .first<UserRow>();
+
+    if (!user) {
+      return c.json({ error: 'Invalid administrator credentials.' }, 401);
+    }
+
+    const valid = await verifyPassword(password, user.password_hash);
+    if (!valid) {
+      return c.json({ error: 'Invalid administrator credentials.' }, 401);
+    }
+
+    if (user.role !== 'admin') {
+      return c.json({ error: 'Administrator privileges required.' }, 403);
+    }
+
+    if (user.is_suspended === 1) {
+      return c.json({ error: 'Administrator account is suspended.' }, 403);
+    }
+
+    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const token = await signSessionToken(user.id, user.username, secret);
+    return c.json({ token, user: sanitizeUser(user) });
+  });
+
   app.post('/api/auth/forgot-password', async (c) => {
     let body: Record<string, unknown>;
     try {
@@ -765,6 +810,42 @@ export function createApiApp() {
       .first<UserRow>();
 
     return c.json({ user: sanitizeUser(updated!) });
+  });
+
+  app.post('/api/me/password', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    const currentPassword = typeof body.current_password === 'string' ? body.current_password : '';
+    const newPassword = typeof body.new_password === 'string' ? body.new_password : '';
+    const confirmPassword = typeof body.confirm_password === 'string' ? body.confirm_password : '';
+
+    if (!currentPassword || !newPassword) {
+      return c.json({ error: 'Current and new passwords are required.' }, 400);
+    }
+    if (newPassword.length < 8) {
+      return c.json({ error: 'New password must be at least 8 characters.' }, 400);
+    }
+    if (newPassword !== confirmPassword) {
+      return c.json({ error: 'New passwords do not match.' }, 400);
+    }
+
+    const valid = await verifyPassword(currentPassword, user.password_hash);
+    if (!valid) {
+      return c.json({ error: 'Current password is incorrect.' }, 401);
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .bind(nextHash, user.id)
+      .run();
+
+    return c.json({ ok: true, message: 'Password updated successfully.' });
   });
 
   // Marketplace Jobs

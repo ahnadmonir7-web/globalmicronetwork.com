@@ -457,11 +457,20 @@ export const ProfileView: React.FC<{
   const [country, setCountry] = useState(user.country);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [savingPass, setSavingPass] = useState(false);
+  const [passNotice, setPassNotice] = useState<string | null>(null);
+  const [passError, setPassError] = useState<string | null>(null);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setNotice(null);
+    setProfileError(null);
     try {
       const res = await apiRequest<{ user: UserProfile }>('/api/me', {
         method: 'PATCH',
@@ -470,66 +479,185 @@ export const ProfileView: React.FC<{
       });
       onUserUpdated(res.user);
       setNotice('Account profile updated.');
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Unable to update profile.');
     } finally {
       setSaving(false);
     }
   };
 
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassError(null);
+    setPassNotice(null);
+    setSavingPass(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>('/api/me/password', {
+        method: 'POST',
+        token,
+        body: {
+          current_password: currentPassword,
+          new_password: newPassword,
+          confirm_password: confirmPassword,
+        },
+      });
+      setPassNotice(res.message || 'Password updated successfully.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (err) {
+      setPassError(err instanceof Error ? err.message : 'Unable to update password.');
+    } finally {
+      setSavingPass(false);
+    }
+  };
+
   return (
-    <div className="max-w-xl bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
-      <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-4 text-white">
-        <h2 className="font-display text-base font-bold">Account Settings</h2>
-        <p className="text-xs text-white/90 mt-0.5">
-          Signed in as <span className="font-mono">@{user.username}</span> ({user.email})
-        </p>
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-4xl">
+      <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
+        <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-4 text-white">
+          <h2 className="font-display text-base font-bold">Account Details</h2>
+          <p className="text-xs text-white/90 mt-0.5">
+            Signed in as <span className="font-mono">@{user.username}</span> ({user.email})
+          </p>
+        </div>
+
+        <div className="p-6 space-y-5">
+          {profileError && (
+            <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+              {profileError}
+            </div>
+          )}
+          {notice && (
+            <div className="px-4 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
+              {notice}
+            </div>
+          )}
+
+          <form onSubmit={handleSave} className="space-y-4">
+            <div>
+              <label htmlFor="prof-name" className="block text-sm font-medium text-slate-700 mb-1.5">
+                Full Name
+              </label>
+              <input
+                id="prof-name"
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="prof-country"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Country
+              </label>
+              <input
+                id="prof-country"
+                type="text"
+                required
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-xs transition-all"
+              >
+                {saving ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
 
-      <div className="p-6 space-y-5">
-        {notice && (
-          <div className="px-4 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
-            {notice}
-          </div>
-        )}
+      <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
+        <div className="bg-gradient-to-r from-sky-600 to-blue-700 px-6 py-4 text-white">
+          <h2 className="font-display text-base font-bold">Password &amp; Security</h2>
+          <p className="text-xs text-sky-100 mt-0.5">
+            Update your account password anytime to protect your balance.
+          </p>
+        </div>
 
-        <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <label htmlFor="prof-name" className="block text-sm font-medium text-slate-700 mb-1.5">
-              Full Name
-            </label>
-            <input
-              id="prof-name"
-              type="text"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
-            />
-          </div>
+        <div className="p-6 space-y-5">
+          {passError && (
+            <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+              {passError}
+            </div>
+          )}
+          {passNotice && (
+            <div className="px-4 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
+              {passNotice}
+            </div>
+          )}
 
-          <div>
-            <label htmlFor="prof-country" className="block text-sm font-medium text-slate-700 mb-1.5">
-              Country
-            </label>
-            <input
-              id="prof-country"
-              type="text"
-              required
-              value={country}
-              onChange={(e) => setCountry(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
-            />
-          </div>
+          <form onSubmit={handlePasswordChange} className="space-y-4">
+            <div>
+              <label htmlFor="cur-pass" className="block text-sm font-medium text-slate-700 mb-1.5">
+                Current Password
+              </label>
+              <input
+                id="cur-pass"
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
 
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="px-5 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-xs transition-all"
-            >
-              {saving ? 'Saving...' : 'Save Changes'}
-            </button>
-          </div>
-        </form>
+            <div>
+              <label htmlFor="new-pass" className="block text-sm font-medium text-slate-700 mb-1.5">
+                New Password (min 8 chars)
+              </label>
+              <input
+                id="new-pass"
+                type="password"
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="conf-pass"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Confirm New Password
+              </label>
+              <input
+                id="conf-pass"
+                type="password"
+                required
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="submit"
+                disabled={savingPass}
+                className="px-5 py-2.5 bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-400 hover:to-yellow-400 disabled:opacity-60 text-slate-950 text-sm font-bold rounded-lg shadow-xs transition-all"
+              >
+                {savingPass ? 'Updating...' : 'Update Password'}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LogOut, Menu, ShieldCheck, User as UserIcon } from 'lucide-react';
+import {
+  Briefcase,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  ShieldCheck,
+  User as UserIcon,
+  Wallet,
+} from 'lucide-react';
 import { AuthView, type AuthMode } from './components/AuthView';
 import { PublicLandingView } from './components/PublicLandingView';
 import { Sidebar } from './components/Sidebar';
@@ -71,19 +80,74 @@ const ADMIN_TITLES: Record<AdminNavSection, string> = {
   'admin-faq': 'Manage F.A.Q',
 };
 
+const STORAGE_TOKEN_KEY = 'gmn_auth_token';
+
+function readStoredToken(): string | null {
+  try {
+    return window.localStorage.getItem(STORAGE_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredToken(token: string | null) {
+  try {
+    if (token) {
+      window.localStorage.setItem(STORAGE_TOKEN_KEY, token);
+    } else {
+      window.localStorage.removeItem(STORAGE_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isAdminPath(pathname: string): boolean {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+  return normalized === '/admin';
+}
+
 export default function App() {
-  const [token, setToken] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(() => readStoredToken());
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [adminOverview, setAdminOverview] = useState<AdminOverviewPayload | null>(null);
 
-  const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
-  const [authInitialMode, setAuthInitialMode] = useState<AuthMode>('login');
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isAdminPath(window.location.pathname) : false
+  );
+  const [referralCodeParam] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('ref')?.trim() || '';
+  });
+
+  const [unauthView, setUnauthView] = useState<'landing' | 'auth'>(() =>
+    referralCodeParam ? 'auth' : 'landing'
+  );
+  const [authInitialMode, setAuthInitialMode] = useState<AuthMode>(() =>
+    referralCodeParam ? 'register' : 'login'
+  );
   const [workspaceMode, setWorkspaceMode] = useState<'user' | 'admin'>('user');
   const [activeUserSection, setActiveUserSection] = useState<NavSection>('dashboard');
   const [activeAdminSection, setActiveAdminSection] =
     useState<AdminNavSection>('admin-dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setIsAdminRoute(isAdminPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigatePath = (nextPath: string) => {
+    if (typeof window !== 'undefined' && window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setIsAdminRoute(isAdminPath(nextPath));
+  };
 
   const fetchBootstrap = useCallback(async () => {
     try {
@@ -103,7 +167,15 @@ export default function App() {
     try {
       const payload = await apiRequest<DashboardPayload>('/api/me', { token: authToken });
       setDashboard(payload);
+      if (payload.user.role === 'admin' && isAdminPath(window.location.pathname)) {
+        setWorkspaceMode('admin');
+      } else if (payload.user.role !== 'admin' && isAdminPath(window.location.pathname)) {
+        window.history.replaceState({}, '', '/');
+        setIsAdminRoute(false);
+        setWorkspaceMode('user');
+      }
     } catch {
+      writeStoredToken(null);
       setToken(null);
       setDashboard(null);
     }
@@ -134,10 +206,14 @@ export default function App() {
   }, [token, dashboard?.user.role, fetchDashboard, fetchAdminOverview]);
 
   const handleAuthenticated = (newToken: string, user: UserProfile) => {
+    writeStoredToken(newToken);
     setToken(newToken);
     setActiveUserSection('dashboard');
     setActiveAdminSection('admin-dashboard');
     setWorkspaceMode(user.role === 'admin' ? 'admin' : 'user');
+    if (user.role !== 'admin' && isAdminRoute) {
+      navigatePath('/');
+    }
     setDashboard({
       user,
       stats: {
@@ -156,15 +232,46 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    const wasAdminPortal = isAdminRoute || workspaceMode === 'admin';
+    writeStoredToken(null);
     setToken(null);
     setDashboard(null);
     setAdminOverview(null);
     setWorkspaceMode('user');
     setActiveUserSection('dashboard');
     setUnauthView('landing');
+    if (wasAdminPortal && !isAdminRoute) {
+      navigatePath('/');
+    }
   };
 
+  if (token && !dashboard) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-sky-200 via-cyan-100 to-emerald-100 flex items-center justify-center p-6">
+        <div className="px-6 py-4 rounded-xl bg-white/90 border border-sky-200 shadow-lg text-sm font-semibold text-sky-950">
+          Loading workspace...
+        </div>
+      </div>
+    );
+  }
+
   if (!token || !dashboard) {
+    if (isAdminRoute) {
+      return (
+        <AuthView
+          key="admin-portal"
+          portal="admin"
+          bootstrap={bootstrap}
+          onBackToHome={() => {
+            navigatePath('/');
+            setUnauthView('landing');
+          }}
+          onAuthenticated={handleAuthenticated}
+          onRefreshBootstrap={fetchBootstrap}
+        />
+      );
+    }
+
     if (unauthView === 'landing') {
       return (
         <PublicLandingView
@@ -180,9 +287,11 @@ export default function App() {
 
     return (
       <AuthView
-        key={authInitialMode}
+        key={`user-${authInitialMode}`}
+        portal="user"
         bootstrap={bootstrap}
         initialMode={authInitialMode}
+        initialReferrer={referralCodeParam}
         onBackToHome={() => setUnauthView('landing')}
         onAuthenticated={handleAuthenticated}
         onRefreshBootstrap={fetchBootstrap}
@@ -218,6 +327,7 @@ export default function App() {
         activeAdminSection={activeAdminSection}
         onSelectUser={setActiveUserSection}
         onSelectAdmin={setActiveAdminSection}
+        desktopOpen={desktopSidebarOpen}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         siteName={siteName}
@@ -237,47 +347,61 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 bg-white/90 backdrop-blur-md border-b border-sky-200/90 shadow-[0_4px_20px_rgba(14,165,233,0.08)] px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="h-14 sm:h-16 bg-gradient-to-r from-sky-600 via-cyan-600 to-teal-600 text-white border-b-2 border-sky-300/70 shadow-[0_8px_24px_rgba(14,165,233,0.28)] px-3.5 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sticky top-0 z-30">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-sky-700 hover:text-sky-950 hover:bg-sky-100 rounded-lg transition-colors"
+              className="lg:hidden min-h-[40px] px-2.5 py-2 text-white bg-sky-900/40 hover:bg-sky-900/65 border border-sky-200/50 rounded-xl transition-colors inline-flex items-center gap-1.5 text-xs font-bold shrink-0"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
+              <span>Menu</span>
             </button>
-            <h1 className="font-display text-lg font-bold text-sky-950 truncate">
+            <button
+              type="button"
+              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+              aria-label={desktopSidebarOpen ? 'Hide sidebar menu' : 'Show sidebar menu'}
+              title={desktopSidebarOpen ? 'Hide sidebar menu' : 'Show sidebar menu'}
+              className="hidden lg:inline-flex min-h-[38px] p-2 text-white bg-sky-900/35 hover:bg-sky-900/60 border border-sky-200/45 rounded-xl transition-colors shrink-0"
+            >
+              {desktopSidebarOpen ? (
+                <PanelLeftClose className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
+              ) : (
+                <PanelLeftOpen className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
+              )}
+            </button>
+            <h1 className="font-display text-base sm:text-lg font-extrabold text-white truncate">
               {currentTitle}
             </h1>
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
             {canAccessAdmin && (
               <button
                 type="button"
                 onClick={() =>
                   setWorkspaceMode((prev) => (prev === 'admin' ? 'user' : 'admin'))
                 }
-                className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-400 hover:to-yellow-400 text-slate-950 rounded-lg shadow-xs transition-all whitespace-nowrap"
+                className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-400 hover:to-yellow-400 text-slate-950 rounded-xl border border-amber-100 shadow-xs transition-all whitespace-nowrap"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-slate-950" />
+                <ShieldCheck className="w-3.5 h-3.5 text-slate-950" strokeWidth={2.5} />
                 <span>
                   {workspaceMode === 'admin' ? 'Switch to Marketplace' : 'Open Admin Console'}
                 </span>
               </button>
             )}
 
-            <div className="hidden sm:flex items-center gap-4 text-xs text-slate-600 pr-4 border-r border-sky-200">
+            <div className="hidden sm:flex items-center gap-3 text-xs text-sky-100 pr-3 border-r border-sky-300/40">
               <span>
                 Escrow{' '}
-                <strong className="font-mono tabular-nums text-sky-900">
+                <strong className="font-mono tabular-nums text-white">
                   {formatCents(dashboard.stats.available_balance_cents)}
                 </strong>
               </span>
               <span>
                 Earned{' '}
-                <strong className="font-mono tabular-nums text-emerald-700">
+                <strong className="font-mono tabular-nums text-amber-300">
                   {formatCents(dashboard.stats.withdrawal_balance_cents)}
                 </strong>
               </span>
@@ -289,9 +413,10 @@ export default function App() {
                 setWorkspaceMode('user');
                 setActiveUserSection('profile');
               }}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-sky-900 hover:text-emerald-700 whitespace-nowrap"
+              aria-label="Account Settings"
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-sky-900/35 hover:bg-sky-900/55 border border-sky-200/40 inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-white whitespace-nowrap"
             >
-              <UserIcon className="w-4 h-4 text-sky-600" />
+              <UserIcon className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
               <span className="hidden sm:inline">{dashboard.user.username}</span>
             </button>
 
@@ -299,15 +424,71 @@ export default function App() {
               type="button"
               onClick={handleSignOut}
               aria-label="Sign out"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:text-sky-950 bg-sky-100/80 hover:bg-sky-200/80 rounded-lg transition-colors whitespace-nowrap"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-400 hover:to-yellow-400 border border-amber-100 rounded-xl shadow-xs transition-colors whitespace-nowrap"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              <LogOut className="w-3.5 h-3.5" strokeWidth={2.5} />
+              <span className="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-3.5 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto flex flex-col gap-5">
+          {/* Compact Mobile Quick Wallet & Jump Bar (Non-sticky, < 640px) */}
+          <div className="sm:hidden rounded-2xl bg-gradient-to-r from-sky-100 via-cyan-50 to-emerald-100 border-2 border-sky-300/80 p-3 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
+            <div className="flex items-center gap-3 text-xs">
+              <div>
+                <span className="text-sky-800 font-semibold block text-[10px]">Escrow</span>
+                <strong className="font-mono tabular-nums text-sky-950 font-extrabold">
+                  {formatCents(dashboard.stats.available_balance_cents)}
+                </strong>
+              </div>
+              <div className="h-6 w-px bg-sky-300/80" />
+              <div>
+                <span className="text-emerald-800 font-semibold block text-[10px]">Earned</span>
+                <strong className="font-mono tabular-nums text-emerald-800 font-extrabold">
+                  {formatCents(dashboard.stats.withdrawal_balance_cents)}
+                </strong>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceMode('user');
+                  setActiveUserSection('find-jobs');
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-sky-600 text-white text-[11px] font-bold inline-flex items-center gap-1"
+              >
+                <Briefcase className="w-3 h-3 text-amber-300" strokeWidth={2.5} />
+                <span>Jobs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceMode('user');
+                  setActiveUserSection('withdrawal-balance');
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1"
+              >
+                <Wallet className="w-3 h-3 text-amber-200" strokeWidth={2.5} />
+                <span>Wallet</span>
+              </button>
+              {canAccessAdmin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWorkspaceMode((prev) => (prev === 'admin' ? 'user' : 'admin'))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1"
+                >
+                  <ShieldCheck className="w-3 h-3" strokeWidth={2.5} />
+                  <span>{workspaceMode === 'admin' ? 'User' : 'Admin'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1">
           {workspaceMode === 'admin' && canAccessAdmin ? (
             <>
               {activeAdminSection === 'admin-dashboard' && (
@@ -473,6 +654,55 @@ export default function App() {
               )}
             </>
           )}
+          </div>
+
+          <footer className="pt-4 border-t border-sky-300/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-sky-950/80">
+            <span className="font-semibold">
+              &copy; {new Date().getFullYear()} {siteName}
+            </span>
+            <div className="flex flex-wrap items-center justify-center gap-3 font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceMode('user');
+                  setActiveUserSection('dashboard');
+                }}
+                className="text-sky-900 hover:text-sky-700"
+              >
+                Dashboard
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceMode('user');
+                  setActiveUserSection('find-jobs');
+                }}
+                className="text-sky-900 hover:text-sky-700"
+              >
+                Find Jobs
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceMode('user');
+                  setActiveUserSection('support');
+                }}
+                className="text-sky-900 hover:text-sky-700"
+              >
+                Support Desk
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceMode('user');
+                  setActiveUserSection('faq');
+                }}
+                className="text-sky-900 hover:text-sky-700"
+              >
+                F.A.Q
+              </button>
+            </div>
+          </footer>
         </main>
       </div>
     </div>

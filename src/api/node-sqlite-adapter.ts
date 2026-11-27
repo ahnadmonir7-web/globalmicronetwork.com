@@ -59,7 +59,19 @@ class NodeSqliteStatement implements D1PreparedStatement {
   }
 }
 
-export function createNodeSqliteD1(dbFilePath = path.resolve(process.cwd(), 'data/taskharbor.db')): D1Database {
+function resolveDefaultDbPath(): string {
+  const configured = process.env.DATABASE_PATH?.trim();
+  if (configured) {
+    return path.resolve(process.cwd(), configured);
+  }
+  const legacyPath = path.resolve(process.cwd(), 'data/taskharbor.db');
+  if (fs.existsSync(legacyPath)) {
+    return legacyPath;
+  }
+  return path.resolve(process.cwd(), 'data/globalmicronetwork.db');
+}
+
+export function createNodeSqliteD1(dbFilePath = resolveDefaultDbPath()): D1Database {
   const dir = path.dirname(dbFilePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
