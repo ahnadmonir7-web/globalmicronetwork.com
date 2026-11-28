@@ -20,6 +20,8 @@ export const MyJobsView: React.FC<MyJobsProps> = ({
   const [reviewJob, setReviewJob] = useState<JobItem | null>(null);
   const [submissions, setSubmissions] = useState<BookingItem[]>([]);
   const [loadingSubs, setLoadingSubs] = useState(false);
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
+  const [closingId, setClosingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'ok'; text: string } | null>(null);
 
   const loadMyJobs = async () => {
@@ -56,6 +58,35 @@ export const MyJobsView: React.FC<MyJobsProps> = ({
         type: 'error',
         text: err instanceof Error ? err.message : 'Failed to update job status.',
       });
+    }
+  };
+
+  const closeAndRefundJob = async (job: JobItem) => {
+    if (confirmCloseId !== job.id) {
+      setConfirmCloseId(job.id);
+      return;
+    }
+    setClosingId(job.id);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; refunded_cents: number }>(
+        `/api/my-jobs/${job.id}/cancel`,
+        { method: 'POST', token }
+      );
+      setConfirmCloseId(null);
+      setFeedback({
+        type: 'ok',
+        text: `Campaign closed. ${formatCents(res.refunded_cents)} returned to your Available Balance.`,
+      });
+      await loadMyJobs();
+      onRefreshDashboard();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to close campaign.',
+      });
+    } finally {
+      setClosingId(null);
     }
   };
 
@@ -190,9 +221,11 @@ export const MyJobsView: React.FC<MyJobsProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={job.status !== 'active' && job.status !== 'paused'}
                           onClick={() => toggleStatus(job)}
                           aria-label={job.status === 'active' ? 'Pause job' : 'Resume job'}
-                          className="p-1.5 border border-sky-200 bg-white hover:bg-sky-50 text-sky-800 rounded-lg transition-colors"
+                          title={job.status === 'active' ? 'Pause job' : 'Resume job'}
+                          className="p-1.5 border border-sky-200 bg-white hover:bg-sky-50 disabled:opacity-40 text-sky-800 rounded-lg transition-colors"
                         >
                           {job.status === 'active' ? (
                             <Pause className="w-4 h-4" />
@@ -200,6 +233,24 @@ export const MyJobsView: React.FC<MyJobsProps> = ({
                             <Play className="w-4 h-4" />
                           )}
                         </button>
+                        {['active', 'paused', 'pending'].includes(job.status) && (
+                          <button
+                            type="button"
+                            disabled={closingId === job.id}
+                            onClick={() => closeAndRefundJob(job)}
+                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                              confirmCloseId === job.id
+                                ? 'bg-rose-600 text-white border-rose-600 hover:bg-rose-700'
+                                : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+                            }`}
+                          >
+                            {closingId === job.id
+                              ? 'Closing...'
+                              : confirmCloseId === job.id
+                              ? 'Confirm Refund'
+                              : 'Close & Refund'}
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

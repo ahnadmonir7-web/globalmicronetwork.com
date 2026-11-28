@@ -11,15 +11,22 @@ interface DepositsViewProps {
 export const DepositsView: React.FC<DepositsViewProps> = ({ token, onNavigate }) => {
   const [deposits, setDeposits] = useState<DepositItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     apiRequest<{ deposits: DepositItem[] }>('/api/deposits', { token })
       .then((res) => setDeposits(res.deposits))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load deposits.'))
       .finally(() => setLoading(false));
   }, []);
 
   return (
     <div className="space-y-5">
+      {error && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 flex items-center justify-between text-white">
           <h2 className="font-display text-base font-semibold">Deposit History</h2>
@@ -193,7 +200,12 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          {depositMethods.length === 0 ? (
+            <div className="p-4 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">
+              No deposit gateways are currently enabled. Please contact platform support.
+            </div>
+          ) : (
+            <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label htmlFor="dep-method" className="block text-sm font-medium text-slate-700 mb-1.5">
                 Deposit Method
@@ -296,6 +308,7 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
               </button>
             </div>
           </form>
+          )}
         </div>
       </div>
     </div>
@@ -308,15 +321,22 @@ export const WithdrawalsView: React.FC<{
 }> = ({ token, onNavigate }) => {
   const [withdrawals, setWithdrawals] = useState<WithdrawalItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     apiRequest<{ withdrawals: WithdrawalItem[] }>('/api/withdrawals', { token })
       .then((res) => setWithdrawals(res.withdrawals))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load withdrawals.'))
       .finally(() => setLoading(false));
   }, []);
 
   return (
     <div className="space-y-5">
+      {error && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 flex items-center justify-between text-white">
           <h2 className="font-display text-base font-semibold">Withdrawal History</h2>

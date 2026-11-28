@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import type { BootstrapPayload, UserProfile } from '../types';
+import { LanguageSwitcher } from './GoogleTranslator';
 
 export type AuthMode = 'login' | 'register' | 'forgot';
 
@@ -243,18 +244,21 @@ export const AuthView: React.FC<AuthViewProps> = ({
 
       {/* Centered Luminous Auth Card matching reference layout */}
       <div className="relative z-10 w-full max-w-[440px]">
-        {onBackToHome && (
-          <div className="mb-3 flex justify-start">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          {onBackToHome ? (
             <button
               type="button"
               onClick={onBackToHome}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/85 hover:bg-white text-sky-950 text-xs font-semibold border border-white shadow-xs transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to {siteName} Home</span>
+              <span>Back to <span className="notranslate">{siteName}</span> Home</span>
             </button>
-          </div>
-        )}
+          ) : (
+            <span />
+          )}
+          <LanguageSwitcher variant="card" />
+        </div>
         <div className="rounded-xl overflow-hidden bg-gradient-to-b from-lime-200/95 via-emerald-100/95 to-sky-200/95 border border-white/80 shadow-[0_22px_55px_rgba(14,165,233,0.28)] backdrop-blur-md">
           {/* Card Brand Heading */}
           <div className="px-7 pt-7 pb-5 border-b border-sky-900/10 text-center">
@@ -267,7 +271,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   className="w-9 h-9 rounded-lg object-cover border border-white/80 shadow-xs shrink-0"
                 />
               )}
-              <h1 className="font-display text-3xl font-bold tracking-tight text-slate-950">
+              <h1 className="font-display text-3xl font-bold tracking-tight text-slate-950 notranslate">
                 {siteName}
               </h1>
             </div>

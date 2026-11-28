@@ -84,21 +84,13 @@ async function runSeed(db: D1Database): Promise<void> {
     }
   }
 
+  // Ensure legacy sandbox free-credit method is removed for production safety
+  await db.prepare("DELETE FROM payment_methods WHERE id = 'pm_dep_sandbox'").run();
+
   // 3. Seed payment_methods if empty
   const existingMethod = await db.prepare('SELECT id FROM payment_methods LIMIT 1').first();
   if (!existingMethod) {
     const methods = [
-      {
-        id: 'pm_dep_sandbox',
-        kind: 'deposit',
-        name: 'Instant Sandbox Credit',
-        instructions: 'Automatically credits your Available Balance immediately for evaluation and testing.',
-        account_label: 'Reference ID (optional)',
-        min_amount_cents: 500,
-        max_amount_cents: 500000,
-        fee_percent: 0,
-        is_instant: 1,
-      },
       {
         id: 'pm_dep_bank',
         kind: 'deposit',

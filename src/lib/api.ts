@@ -49,13 +49,14 @@ export async function apiRequest<T>(
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
-  if (options.token) {
+  if (options.token && options.token !== '__cookie__') {
     headers['Authorization'] = `Bearer ${options.token}`;
   }
 
   const res = await fetch(path, {
     method: options.method || 'GET',
     headers,
+    credentials: 'same-origin',
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
 

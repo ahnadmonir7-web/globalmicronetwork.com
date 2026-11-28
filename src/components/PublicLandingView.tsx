@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, formatCents, isSafeHttpUrl } from '../lib/api';
 import type { BootstrapPayload } from '../types';
+import { LanguageSwitcher } from './GoogleTranslator';
 
 export type PublicPage =
   | 'home'
@@ -364,7 +365,7 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
                 <Globe className="w-4 h-4 sm:w-5 sm:h-5" strokeWidth={2.5} />
               </span>
             )}
-            <span className="font-display text-sm sm:text-base xl:text-lg font-extrabold tracking-tight text-white truncate max-w-[170px] sm:max-w-none">
+            <span className="font-display text-sm sm:text-base xl:text-lg font-extrabold tracking-tight text-white truncate max-w-[155px] sm:max-w-none notranslate">
               {siteName}
             </span>
           </button>
@@ -396,7 +397,7 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
                   <span>{item.label}</span>
                   {typeof item.badge === 'number' && item.badge > 0 && (
                     <span
-                      className={`font-mono text-[11px] font-extrabold tabular-nums ${
+                      className={`font-mono text-[11px] font-extrabold tabular-nums notranslate ${
                         active ? 'text-sky-950' : 'text-emerald-200'
                       }`}
                     >
@@ -408,12 +409,14 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
             })}
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <LanguageSwitcher variant="header" />
+
             <div className="hidden md:flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onOpenAuth('login')}
-                className="px-3.5 py-2 rounded-xl border border-sky-200/70 bg-sky-950/35 hover:bg-sky-950/55 text-white text-xs font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-3 py-2 rounded-xl border border-sky-200/70 bg-sky-950/35 hover:bg-sky-950/55 text-white text-xs font-bold transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Lock className="w-3.5 h-3.5 text-cyan-200" strokeWidth={2.5} />
                 <span>Sign In</span>
@@ -421,7 +424,7 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenAuth('register')}
-                className="px-4 py-2 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-400 via-teal-300 to-lime-300 hover:from-emerald-300 hover:to-lime-200 text-slate-950 text-xs font-extrabold shadow-md transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                className="px-3.5 py-2 rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-400 via-teal-300 to-lime-300 hover:from-emerald-300 hover:to-lime-200 text-slate-950 text-xs font-extrabold shadow-md transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <span>Start Earning</span>
                 <ArrowRight className="w-4 h-4" strokeWidth={2.5} />
@@ -431,7 +434,7 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenAuth('register')}
-              className="md:hidden px-3 py-2 min-h-[40px] rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-400 via-teal-300 to-lime-300 text-slate-950 text-xs font-extrabold shadow-sm inline-flex items-center gap-1 whitespace-nowrap"
+              className="md:hidden px-2.5 py-2 min-h-[38px] rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-400 via-teal-300 to-lime-300 text-slate-950 text-xs font-extrabold shadow-sm inline-flex items-center gap-1 whitespace-nowrap"
             >
               <span>Join</span>
               <ArrowRight className="w-3.5 h-3.5" strokeWidth={2.5} />
@@ -442,18 +445,18 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-expanded={mobileMenuOpen}
               aria-label={mobileMenuOpen ? 'Hide navigation menu' : 'Show navigation menu'}
-              className="lg:hidden min-h-[40px] px-3 py-2 rounded-xl bg-sky-900/45 border border-sky-200/60 text-white hover:bg-sky-900/70 transition-colors inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap"
+              className="lg:hidden min-h-[38px] px-2.5 sm:px-3 py-2 rounded-xl bg-sky-900/45 border border-sky-200/60 text-white hover:bg-sky-900/70 transition-colors inline-flex items-center gap-1.5 text-xs font-bold whitespace-nowrap"
             >
               {mobileMenuOpen ? (
-                <>
+                <span key="menu-hide" className="inline-flex items-center gap-1.5">
                   <X className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
                   <span>Hide</span>
-                </>
+                </span>
               ) : (
-                <>
+                <span key="menu-show" className="inline-flex items-center gap-1.5">
                   <Menu className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
                   <span>Menu</span>
-                </>
+                </span>
               )}
             </button>
           </div>
@@ -492,6 +495,8 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              <LanguageSwitcher variant="drawer" align="left" />
+
               <div className="space-y-1.5">
                 <p className="px-1 text-[11px] font-extrabold uppercase tracking-wider text-amber-200">
                   Main Navigation
@@ -1238,7 +1243,11 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
                   className="sm:hidden min-h-[42px] px-3 py-2 rounded-xl border border-sky-300 bg-sky-600 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-amber-300" strokeWidth={2.5} />
-                  <span>{mobileFiltersOpen ? 'Hide' : 'Filter'}</span>
+                  {mobileFiltersOpen ? (
+                    <span key="filter-hide">Hide</span>
+                  ) : (
+                    <span key="filter-show">Filter</span>
+                  )}
                 </button>
               </div>
 
@@ -1745,7 +1754,11 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
                       className="w-full py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 disabled:opacity-60 text-white text-sm font-extrabold shadow-sm transition-all inline-flex items-center justify-center gap-2"
                     >
                       <Send className="w-4 h-4" strokeWidth={2.5} />
-                      <span>{contactSending ? 'Sending Message...' : 'Send Inquiry'}</span>
+                      {contactSending ? (
+                        <span key="contact-sending">Sending Message...</span>
+                      ) : (
+                        <span key="contact-idle">Send Inquiry</span>
+                      )}
                     </button>
                   </form>
                 </div>
@@ -1920,7 +1933,9 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
                   <Globe className="w-4 h-4" strokeWidth={2.5} />
                 </span>
               )}
-              <span className="font-display text-lg font-extrabold text-white">{siteName}</span>
+              <span className="font-display text-lg font-extrabold text-white notranslate">
+                {siteName}
+              </span>
             </div>
             <p className="text-xs text-sky-200/80 leading-relaxed max-w-sm">{heroSubtitle}</p>
             <div className="flex items-center gap-2 pt-1 text-xs text-emerald-300 font-semibold">
@@ -2057,7 +2072,7 @@ export const PublicLandingView: React.FC<PublicLandingViewProps> = ({
         <div className="border-t border-sky-900/80 py-4 px-4 sm:px-6 lg:px-8">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-sky-300/80 text-center sm:text-left">
             <span>
-              &copy; {new Date().getFullYear()} {siteName}. All rights reserved.
+              &copy; {new Date().getFullYear()} <span className="notranslate">{siteName}</span>. All rights reserved.
             </span>
             <span>Bright Micro-Work &amp; Escrow Network</span>
           </div>

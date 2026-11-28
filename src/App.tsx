@@ -10,6 +10,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AuthView, type AuthMode } from './components/AuthView';
+import { GoogleTranslateMount, LanguageSwitcher } from './components/GoogleTranslator';
 import { PublicLandingView } from './components/PublicLandingView';
 import { Sidebar } from './components/Sidebar';
 import { DashboardHome } from './components/DashboardHome';
@@ -80,27 +81,7 @@ const ADMIN_TITLES: Record<AdminNavSection, string> = {
   'admin-faq': 'Manage F.A.Q',
 };
 
-const STORAGE_TOKEN_KEY = 'gmn_auth_token';
-
-function readStoredToken(): string | null {
-  try {
-    return window.localStorage.getItem(STORAGE_TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredToken(token: string | null) {
-  try {
-    if (token) {
-      window.localStorage.setItem(STORAGE_TOKEN_KEY, token);
-    } else {
-      window.localStorage.removeItem(STORAGE_TOKEN_KEY);
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
+const COOKIE_SESSION = '__cookie__';
 
 function isAdminPath(pathname: string): boolean {
   const normalized = pathname.replace(/\/+$/, '') || '/';
@@ -108,7 +89,7 @@ function isAdminPath(pathname: string): boolean {
 }
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(() => readStoredToken());
+  const [token, setToken] = useState<string | null>(COOKIE_SESSION);
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [dashboard, setDashboard] = useState<DashboardPayload | null>(null);
   const [adminOverview, setAdminOverview] = useState<AdminOverviewPayload | null>(null);
@@ -175,7 +156,6 @@ export default function App() {
         setWorkspaceMode('user');
       }
     } catch {
-      writeStoredToken(null);
       setToken(null);
       setDashboard(null);
     }
@@ -206,7 +186,6 @@ export default function App() {
   }, [token, dashboard?.user.role, fetchDashboard, fetchAdminOverview]);
 
   const handleAuthenticated = (newToken: string, user: UserProfile) => {
-    writeStoredToken(newToken);
     setToken(newToken);
     setActiveUserSection('dashboard');
     setActiveAdminSection('admin-dashboard');
@@ -233,7 +212,7 @@ export default function App() {
 
   const handleSignOut = () => {
     const wasAdminPortal = isAdminRoute || workspaceMode === 'admin';
-    writeStoredToken(null);
+    void apiRequest('/api/auth/logout', { method: 'POST', token }).catch(() => undefined);
     setToken(null);
     setDashboard(null);
     setAdminOverview(null);
@@ -245,59 +224,60 @@ export default function App() {
     }
   };
 
-  if (token && !dashboard) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-sky-200 via-cyan-100 to-emerald-100 flex items-center justify-center p-6">
-        <div className="px-6 py-4 rounded-xl bg-white/90 border border-sky-200 shadow-lg text-sm font-semibold text-sky-950">
-          Loading workspace...
+  const renderAppContent = () => {
+    if (token && !dashboard) {
+      return (
+        <div className="min-h-screen bg-gradient-to-br from-sky-200 via-cyan-100 to-emerald-100 flex items-center justify-center p-6">
+          <div className="px-6 py-4 rounded-xl bg-white/90 border border-sky-200 shadow-lg text-sm font-semibold text-sky-950">
+            Loading workspace...
+          </div>
         </div>
-      </div>
-    );
-  }
+      );
+    }
 
-  if (!token || !dashboard) {
-    if (isAdminRoute) {
+    if (!token || !dashboard) {
+      if (isAdminRoute) {
+        return (
+          <AuthView
+            key="admin-portal"
+            portal="admin"
+            bootstrap={bootstrap}
+            onBackToHome={() => {
+              navigatePath('/');
+              setUnauthView('landing');
+            }}
+            onAuthenticated={handleAuthenticated}
+            onRefreshBootstrap={fetchBootstrap}
+          />
+        );
+      }
+
+      if (unauthView === 'landing') {
+        return (
+          <PublicLandingView
+            bootstrap={bootstrap}
+            onOpenAuth={(mode) => {
+              setAuthInitialMode(mode);
+              setUnauthView('auth');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        );
+      }
+
       return (
         <AuthView
-          key="admin-portal"
-          portal="admin"
+          key={`user-${authInitialMode}`}
+          portal="user"
           bootstrap={bootstrap}
-          onBackToHome={() => {
-            navigatePath('/');
-            setUnauthView('landing');
-          }}
+          initialMode={authInitialMode}
+          initialReferrer={referralCodeParam}
+          onBackToHome={() => setUnauthView('landing')}
           onAuthenticated={handleAuthenticated}
           onRefreshBootstrap={fetchBootstrap}
         />
       );
     }
-
-    if (unauthView === 'landing') {
-      return (
-        <PublicLandingView
-          bootstrap={bootstrap}
-          onOpenAuth={(mode) => {
-            setAuthInitialMode(mode);
-            setUnauthView('auth');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        />
-      );
-    }
-
-    return (
-      <AuthView
-        key={`user-${authInitialMode}`}
-        portal="user"
-        bootstrap={bootstrap}
-        initialMode={authInitialMode}
-        initialReferrer={referralCodeParam}
-        onBackToHome={() => setUnauthView('landing')}
-        onAuthenticated={handleAuthenticated}
-        onRefreshBootstrap={fetchBootstrap}
-      />
-    );
-  }
 
   const refreshAll = () => {
     if (token) {
@@ -386,9 +366,11 @@ export default function App() {
                 className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-extrabold bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-400 hover:to-yellow-400 text-slate-950 rounded-xl border border-amber-100 shadow-xs transition-all whitespace-nowrap"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-slate-950" strokeWidth={2.5} />
-                <span>
-                  {workspaceMode === 'admin' ? 'Switch to Marketplace' : 'Open Admin Console'}
-                </span>
+                {workspaceMode === 'admin' ? (
+                  <span key="to-user">Switch to Marketplace</span>
+                ) : (
+                  <span key="to-admin">Open Admin Console</span>
+                )}
               </button>
             )}
 
@@ -407,6 +389,8 @@ export default function App() {
               </span>
             </div>
 
+            <LanguageSwitcher variant="header" />
+
             <button
               type="button"
               onClick={() => {
@@ -417,7 +401,7 @@ export default function App() {
               className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-sky-900/35 hover:bg-sky-900/55 border border-sky-200/40 inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-white whitespace-nowrap"
             >
               <UserIcon className="w-4 h-4 text-amber-300" strokeWidth={2.5} />
-              <span className="hidden sm:inline">{dashboard.user.username}</span>
+              <span className="hidden sm:inline notranslate">{dashboard.user.username}</span>
             </button>
 
             <button
@@ -482,7 +466,11 @@ export default function App() {
                   className="px-2.5 py-1.5 rounded-lg bg-amber-300 text-slate-950 text-[11px] font-extrabold inline-flex items-center gap-1"
                 >
                   <ShieldCheck className="w-3 h-3" strokeWidth={2.5} />
-                  <span>{workspaceMode === 'admin' ? 'User' : 'Admin'}</span>
+                  {workspaceMode === 'admin' ? (
+                    <span key="mob-user">User</span>
+                  ) : (
+                    <span key="mob-admin">Admin</span>
+                  )}
                 </button>
               )}
             </div>
@@ -658,7 +646,7 @@ export default function App() {
 
           <footer className="pt-4 border-t border-sky-300/80 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-sky-950/80">
             <span className="font-semibold">
-              &copy; {new Date().getFullYear()} {siteName}
+              &copy; {new Date().getFullYear()} <span className="notranslate">{siteName}</span>
             </span>
             <div className="flex flex-wrap items-center justify-center gap-3 font-bold">
               <button
@@ -706,5 +694,13 @@ export default function App() {
         </main>
       </div>
     </div>
+    );
+  };
+
+  return (
+    <>
+      <GoogleTranslateMount />
+      {renderAppContent()}
+    </>
   );
 }

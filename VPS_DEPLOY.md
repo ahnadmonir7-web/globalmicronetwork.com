@@ -63,7 +63,7 @@ pm2 startup
 Verify the API & server are running:
 ```bash
 curl http://127.0.0.1:3000/api/health
-# Expected: {"status":"ok","runtime":"web-standard"}
+# Expected: {"status":"ok","db":"ok","runtime":"web-standard"}
 ```
 
 ---

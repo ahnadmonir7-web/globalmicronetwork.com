@@ -276,3 +276,13 @@ export interface AdminUserItem {
   is_demo: number;
   created_at: string;
 }
+
+export interface PasswordResetRequestItem {
+  id: string;
+  user_id: string;
+  requested_at: string;
+  username: string;
+  email: string;
+  full_name: string;
+  role: 'user' | 'admin';
+}

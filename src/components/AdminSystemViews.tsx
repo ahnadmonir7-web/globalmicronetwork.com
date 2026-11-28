@@ -15,9 +15,11 @@ export const AdminComplaintsView: React.FC<{
   const [closeAfter, setCloseAfter] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiRequest<{ complaints: SupportMessageItem[] }>(
         `/api/admin/complaints?status=${statusFilter}`,
@@ -28,6 +30,8 @@ export const AdminComplaintsView: React.FC<{
         setSelected(res.complaints[0]);
         setReplyText(res.complaints[0].reply_body || '');
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load complaints.');
     } finally {
       setLoading(false);
     }
@@ -41,6 +45,7 @@ export const AdminComplaintsView: React.FC<{
     e.preventDefault();
     if (!selected) return;
     setSending(true);
+    setError(null);
     try {
       await apiRequest(`/api/admin/complaints/${selected.id}/reply`, {
         method: 'POST',
@@ -52,6 +57,8 @@ export const AdminComplaintsView: React.FC<{
       });
       await load();
       onRefreshOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send reply.');
     } finally {
       setSending(false);
     }
@@ -118,21 +125,36 @@ export const AdminComplaintsView: React.FC<{
         </div>
 
         <div className="lg:col-span-7 p-6">
+          {error && (
+            <div className="mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+              {error}
+            </div>
+          )}
           {selected ? (
             <form onSubmit={handleReply} className="space-y-4">
               <div className="flex items-start justify-between gap-4 border-b border-sky-100 pb-4">
                 <div>
-                  <h3 className="font-display text-base font-semibold text-slate-900">
-                    {selected.subject}
-                  </h3>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-display text-base font-semibold text-slate-900">
+                      {selected.subject}
+                    </h3>
+                    {selected.category === 'Public Inquiry' && (
+                      <span className="px-2 py-0.5 rounded bg-amber-200 text-slate-900 text-[11px] font-bold">
+                        Public Visitor Inquiry
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    From @{selected.username} ({selected.email}) · {selected.category}
+                    {selected.category === 'Public Inquiry'
+                      ? 'Submitted via Public Support Desk'
+                      : `From @${selected.username} (${selected.email})`}{' '}
+                    · {selected.category}
                   </div>
                 </div>
                 <StatusText status={selected.status} />
               </div>
 
-              <div className="p-4 rounded-lg bg-sky-50/60 border border-sky-200 text-sm text-slate-800 leading-relaxed">
+              <div className="p-4 rounded-lg bg-sky-50/60 border border-sky-200 text-sm text-slate-800 leading-relaxed whitespace-pre-line">
                 {selected.body}
               </div>
 
@@ -198,6 +220,17 @@ export const AdminSettingsView: React.FC<{
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSiteName(initialSettings.site_name || 'globalmicronetwork.com');
+    setTagline(initialSettings.tagline || '');
+    setLogoUrl(initialSettings.logo_url || '');
+    setBannerUrl(initialSettings.banner_url || '');
+    setHeroTitle(initialSettings.hero_title || '');
+    setHeroSubtitle(initialSettings.hero_subtitle || '');
+    setReferralPercent(initialSettings.referral_percent || '5');
+    setRequireJobApproval(initialSettings.require_job_approval === '1');
+  }, [initialSettings]);
 
   const handleFileUpload = (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -478,12 +511,17 @@ export const AdminFaqView: React.FC<{
   const [answer, setAnswer] = useState('');
   const [sortOrder, setSortOrder] = useState('1');
   const [isActive, setIsActive] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiRequest<{ faqs: FaqItem[] }>('/api/admin/faqs', { token });
       setFaqs(res.faqs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load FAQs.');
     } finally {
       setLoading(false);
     }
@@ -499,6 +537,7 @@ export const AdminFaqView: React.FC<{
     setAnswer('');
     setSortOrder(String(faqs.length + 1));
     setIsActive(true);
+    setError(null);
     setModalOpen(true);
   };
 
@@ -508,31 +547,47 @@ export const AdminFaqView: React.FC<{
     setAnswer(item.answer);
     setSortOrder(String(item.sort_order));
     setIsActive(item.is_active === 1);
+    setError(null);
     setModalOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const body = {
-      question,
-      answer,
-      sort_order: Number(sortOrder),
-      is_active: isActive,
-    };
-    if (editing) {
-      await apiRequest(`/api/admin/faqs/${editing.id}`, { method: 'PATCH', token, body });
-    } else {
-      await apiRequest('/api/admin/faqs', { method: 'POST', token, body });
+    setError(null);
+    try {
+      const body = {
+        question,
+        answer,
+        sort_order: Number(sortOrder),
+        is_active: isActive,
+      };
+      if (editing) {
+        await apiRequest(`/api/admin/faqs/${editing.id}`, { method: 'PATCH', token, body });
+      } else {
+        await apiRequest('/api/admin/faqs', { method: 'POST', token, body });
+      }
+      setModalOpen(false);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save FAQ.');
     }
-    setModalOpen(false);
-    await load();
-    onChanged();
   };
 
   const handleDelete = async (id: string) => {
-    await apiRequest(`/api/admin/faqs/${id}`, { method: 'DELETE', token });
-    await load();
-    onChanged();
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/faqs/${id}`, { method: 'DELETE', token });
+      setConfirmDeleteId(null);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete FAQ.');
+    }
   };
 
   return (
@@ -548,6 +603,12 @@ export const AdminFaqView: React.FC<{
           <span>Add F.A.Q</span>
         </button>
       </div>
+
+      {error && !modalOpen && (
+        <div className="m-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
 
       <div className="divide-y divide-sky-100">
         {loading ? (
@@ -572,9 +633,14 @@ export const AdminFaqView: React.FC<{
                 <button
                   type="button"
                   onClick={() => handleDelete(item.id)}
-                  className="p-1.5 border border-rose-200 bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600 rounded-md transition-colors"
+                  className={`px-2 py-1.5 border rounded-md transition-colors text-xs font-semibold inline-flex items-center gap-1 ${
+                    confirmDeleteId === item.id
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'border-rose-200 bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600'
+                  }`}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
+                  {confirmDeleteId === item.id && <span>Confirm</span>}
                 </button>
               </div>
             </div>
@@ -602,6 +668,11 @@ export const AdminFaqView: React.FC<{
             </div>
 
             <div className="p-6 space-y-4">
+              {error && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+                  {error}
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Question</label>
                 <input

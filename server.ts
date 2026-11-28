@@ -37,9 +37,12 @@ async function startServer() {
   const port = Number(process.env.PORT || 3000);
   const distDir = path.resolve(process.cwd(), 'dist');
   const distIndex = path.join(distDir, 'index.html');
+  const hasVite = fs.existsSync(path.resolve(process.cwd(), 'node_modules/vite/package.json'));
   const isProd =
     process.env.NODE_ENV === 'production' ||
-    (process.env.npm_lifecycle_event === 'start' && fs.existsSync(distIndex));
+    process.env.npm_lifecycle_event === 'start' ||
+    process.argv.includes('--prod') ||
+    (fs.existsSync(distIndex) && !hasVite);
 
   const db = createNodeSqliteD1();
   const api = createApiApp();
@@ -91,10 +94,21 @@ async function startServer() {
       });
 
       res.status(webResponse.status);
+      const setCookies =
+        typeof (webResponse.headers as { getSetCookie?: () => string[] }).getSetCookie === 'function'
+          ? (webResponse.headers as { getSetCookie: () => string[] }).getSetCookie()
+          : [];
       webResponse.headers.forEach((value, key) => {
-        if (key.toLowerCase() === 'transfer-encoding') return;
+        const lower = key.toLowerCase();
+        if (lower === 'transfer-encoding' || lower === 'set-cookie') return;
         res.setHeader(key, value);
       });
+      if (setCookies.length > 0) {
+        res.setHeader('Set-Cookie', setCookies);
+      } else {
+        const rawCookie = webResponse.headers.get('set-cookie');
+        if (rawCookie) res.setHeader('Set-Cookie', rawCookie);
+      }
 
       const arrayBuf = await webResponse.arrayBuffer();
       res.send(Buffer.from(arrayBuf));
@@ -120,6 +134,22 @@ async function startServer() {
       }
     });
   }
+
+  app.use(
+    (
+      err: unknown,
+      req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('[server error]', err);
+      if (req.originalUrl.startsWith('/api')) {
+        res.status(500).json({ error: 'Internal server error.' });
+        return;
+      }
+      res.status(500).send('Internal server error.');
+    }
+  );
 
   const server = app.listen(port, '0.0.0.0', () => {
     console.log(

@@ -172,6 +172,7 @@ export const SCHEMA_STATEMENTS: string[] = [
 const SAFE_MIGRATIONS: string[] = [
   `ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'`,
   `ALTER TABLE users ADD COLUMN is_suspended INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE deposits ADD COLUMN proof_note TEXT`,
   `ALTER TABLE announcements ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1`,
 ];

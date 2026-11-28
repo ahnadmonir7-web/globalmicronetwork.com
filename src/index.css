@@ -29,3 +29,23 @@
 .luminous-tile {
   box-shadow: 0 10px 24px -6px rgba(14, 165, 233, 0.22);
 }
+
+/* Keep Google Translate clean without pushing down sticky headers */
+.goog-te-banner-frame.skiptranslate,
+iframe.goog-te-banner-frame,
+.VIpgJd-ZVi9od-ORHb-OEVmcd,
+.VIpgJd-ZVi9od-aZ2wEe-wOHMyf,
+#goog-gt-tt,
+.goog-te-balloon-frame {
+  display: none !important;
+}
+
+body {
+  top: 0px !important;
+}
+
+.goog-text-highlight {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+

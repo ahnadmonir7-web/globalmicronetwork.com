@@ -23,14 +23,19 @@ export const AdminCategoriesView: React.FC<{
   const [minSlots, setMinSlots] = useState('5');
   const [isActive, setIsActive] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setPageError(null);
     try {
       const res = await apiRequest<{ categories: CategoryItem[] }>('/api/admin/categories', {
         token,
       });
       setCategories(res.categories);
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Unable to load categories.');
     } finally {
       setLoading(false);
     }
@@ -91,15 +96,30 @@ export const AdminCategoriesView: React.FC<{
   };
 
   const handleDelete = async (id: string) => {
-    await apiRequest(`/api/admin/categories/${id}`, { method: 'DELETE', token });
-    await load();
-    onChanged();
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setPageError(null);
+    try {
+      await apiRequest(`/api/admin/categories/${id}`, { method: 'DELETE', token });
+      setConfirmDeleteId(null);
+      await load();
+      onChanged();
+    } catch (err) {
+      setPageError(err instanceof Error ? err.message : 'Unable to delete category.');
+    }
   };
 
   const parentLookup = new Map(categories.map((c) => [c.id, c.name]));
 
   return (
     <div className="space-y-5">
+      {pageError && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {pageError}
+        </div>
+      )}
       {/* Matching reference Categories card with luminous multi-stop gradient header and bright emerald table header */}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 text-white">
@@ -189,9 +209,14 @@ export const AdminCategoriesView: React.FC<{
                             type="button"
                             onClick={() => handleDelete(cat.id)}
                             aria-label={`Delete ${cat.name}`}
-                            className="p-1.5 border border-rose-200 bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600 rounded-md transition-colors"
+                            className={`px-2 py-1.5 border rounded-md transition-colors text-xs font-semibold inline-flex items-center gap-1 ${
+                              confirmDeleteId === cat.id
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'border-rose-200 bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600'
+                            }`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
+                            {confirmDeleteId === cat.id && <span>Confirm</span>}
                           </button>
                         </div>
                       </td>
@@ -333,11 +358,13 @@ export const AdminTransactionsView: React.FC<{
   const [statusFilter, setStatusFilter] = useState('all');
   const [sortOrder, setSortOrder] = useState('latest');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [selectedDeposit, setSelectedDeposit] = useState<DepositItem | null>(null);
   const [selectedWithdrawal, setSelectedWithdrawal] = useState<WithdrawalItem | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       if (kind === 'deposit') {
         const res = await apiRequest<{ deposits: DepositItem[] }>(
@@ -352,6 +379,8 @@ export const AdminTransactionsView: React.FC<{
         );
         setWithdrawals(res.withdrawals);
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load transactions.');
     } finally {
       setLoading(false);
     }
@@ -362,29 +391,44 @@ export const AdminTransactionsView: React.FC<{
   }, [kind, statusFilter, sortOrder]);
 
   const handleDepositAction = async (id: string, action: 'approve' | 'reject') => {
-    await apiRequest(`/api/admin/deposits/${id}`, {
-      method: 'PATCH',
-      token,
-      body: { action },
-    });
-    setSelectedDeposit(null);
-    await load();
-    onRefreshOverview();
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/deposits/${id}`, {
+        method: 'PATCH',
+        token,
+        body: { action },
+      });
+      setSelectedDeposit(null);
+      await load();
+      onRefreshOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update deposit.');
+    }
   };
 
   const handleWithdrawalAction = async (id: string, action: 'approve' | 'reject') => {
-    await apiRequest(`/api/admin/withdrawals/${id}`, {
-      method: 'PATCH',
-      token,
-      body: { action },
-    });
-    setSelectedWithdrawal(null);
-    await load();
-    onRefreshOverview();
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/withdrawals/${id}`, {
+        method: 'PATCH',
+        token,
+        body: { action },
+      });
+      setSelectedWithdrawal(null);
+      await load();
+      onRefreshOverview();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update withdrawal.');
+    }
   };
 
   return (
     <div className="space-y-5">
+      {error && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       {/* Matching reference Deposits table header + filter bar inside vibrant gradient strip */}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 text-white">
@@ -681,15 +725,20 @@ export const AdminPaymentMethodsView: React.FC<{
   const [feePercent, setFeePercent] = useState('0');
   const [isInstant, setIsInstant] = useState(false);
   const [isActive, setIsActive] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiRequest<{ methods: PaymentMethodItem[] }>(
         `/api/admin/methods?kind=${kind}`,
         { token }
       );
       setMethods(res.methods);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load payment methods.');
     } finally {
       setLoading(false);
     }
@@ -711,6 +760,7 @@ export const AdminPaymentMethodsView: React.FC<{
     setFeePercent(kind === 'withdrawal' ? '2' : '0');
     setIsInstant(false);
     setIsActive(true);
+    setError(null);
     setModalOpen(true);
   };
 
@@ -724,44 +774,65 @@ export const AdminPaymentMethodsView: React.FC<{
     setFeePercent(String(pm.fee_percent));
     setIsInstant(pm.is_instant === 1);
     setIsActive(pm.is_active === 1);
+    setError(null);
     setModalOpen(true);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const body = {
-      kind,
-      name,
-      instructions,
-      account_label: accountLabel,
-      min_amount_cents: Math.round(Number(minDollars) * 100),
-      max_amount_cents: Math.round(Number(maxDollars) * 100),
-      fee_percent: Number(feePercent),
-      is_instant: isInstant,
-      is_active: isActive,
-    };
-    if (editing) {
-      await apiRequest(`/api/admin/methods/${editing.id}`, {
-        method: 'PATCH',
-        token,
-        body,
-      });
-    } else {
-      await apiRequest('/api/admin/methods', { method: 'POST', token, body });
+    setError(null);
+    try {
+      const body = {
+        kind,
+        name,
+        instructions,
+        account_label: accountLabel,
+        min_amount_cents: Math.round(Number(minDollars) * 100),
+        max_amount_cents: Math.round(Number(maxDollars) * 100),
+        fee_percent: Number(feePercent),
+        is_instant: isInstant,
+        is_active: isActive,
+      };
+      if (editing) {
+        await apiRequest(`/api/admin/methods/${editing.id}`, {
+          method: 'PATCH',
+          token,
+          body,
+        });
+      } else {
+        await apiRequest('/api/admin/methods', { method: 'POST', token, body });
+      }
+      setModalOpen(false);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save payment method.');
     }
-    setModalOpen(false);
-    await load();
-    onChanged();
   };
 
   const handleDelete = async (id: string) => {
-    await apiRequest(`/api/admin/methods/${id}`, { method: 'DELETE', token });
-    await load();
-    onChanged();
+    if (confirmDeleteId !== id) {
+      setConfirmDeleteId(id);
+      return;
+    }
+    setError(null);
+    try {
+      await apiRequest(`/api/admin/methods/${id}`, { method: 'DELETE', token });
+      setConfirmDeleteId(null);
+      await load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete payment method.');
+    }
   };
 
   return (
     <div className="space-y-5">
+      {error && !modalOpen && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 flex flex-wrap items-center justify-between gap-4 text-white">
           <h2 className="font-display text-base font-semibold capitalize">
@@ -835,9 +906,14 @@ export const AdminPaymentMethodsView: React.FC<{
                             type="button"
                             onClick={() => handleDelete(pm.id)}
                             aria-label={`Delete ${pm.name}`}
-                            className="p-1.5 border border-rose-200 bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600 rounded-md transition-colors"
+                            className={`px-2 py-1.5 border rounded-md transition-colors text-xs font-semibold inline-flex items-center gap-1 ${
+                              confirmDeleteId === pm.id
+                                ? 'bg-rose-600 text-white border-rose-600'
+                                : 'border-rose-200 bg-rose-50 hover:bg-rose-500 hover:text-white text-rose-600'
+                            }`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
+                            {confirmDeleteId === pm.id && <span>Confirm</span>}
                           </button>
                         </div>
                       </td>
@@ -870,6 +946,11 @@ export const AdminPaymentMethodsView: React.FC<{
             </div>
 
             <div className="p-6 space-y-4">
+              {error && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+                  {error}
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Method Name</label>
                 <input

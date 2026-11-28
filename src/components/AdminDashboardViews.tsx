@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Briefcase,
   Flag,
+  KeyRound,
   Landmark,
   PiggyBank,
   RefreshCw,
@@ -17,6 +18,7 @@ import type {
   AdminUserItem,
   CategoryItem,
   JobItem,
+  PasswordResetRequestItem,
 } from '../types';
 import { StatusText } from './DashboardHome';
 
@@ -38,6 +40,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [noticeBody, setNoticeBody] = useState('');
   const [savingNotice, setSavingNotice] = useState(false);
   const [noticeSaved, setNoticeSaved] = useState<string | null>(null);
+  const [noticeError, setNoticeError] = useState<string | null>(null);
   const [nowLabel, setNowLabel] = useState(() =>
     new Intl.DateTimeFormat('en-US', {
       hour: '2-digit',
@@ -60,6 +63,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     e.preventDefault();
     setSavingNotice(true);
     setNoticeSaved(null);
+    setNoticeError(null);
     try {
       await apiRequest('/api/admin/announcement', {
         method: 'PUT',
@@ -72,6 +76,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       });
       setNoticeSaved('Announcement updated for all users.');
       onRefresh();
+    } catch (err) {
+      setNoticeError(err instanceof Error ? err.message : 'Unable to save announcement.');
     } finally {
       setSavingNotice(false);
     }
@@ -230,6 +236,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </button>
           </div>
 
+          {noticeError && (
+            <div className="px-4 py-2.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+              {noticeError}
+            </div>
+          )}
           {noticeSaved && (
             <div className="px-4 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
               {noticeSaved}
@@ -281,12 +292,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
 export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
   const [users, setUsers] = useState<AdminUserItem[]>([]);
+  const [resetRequests, setResetRequests] = useState<PasswordResetRequestItem[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
   const [deltaAvailable, setDeltaAvailable] = useState('0');
   const [deltaWithdrawal, setDeltaWithdrawal] = useState('0');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<{
+    id: string;
+    username: string;
+    email: string;
+  } | null>(null);
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [savingReset, setSavingReset] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'error' | 'ok'; text: string } | null>(null);
+
+  const loadResetRequests = async () => {
+    try {
+      const res = await apiRequest<{ requests: PasswordResetRequestItem[] }>(
+        '/api/admin/password-resets',
+        { token }
+      );
+      setResetRequests(res.requests);
+    } catch {
+      // ignore optional panel fetch error
+    }
+  };
 
   const loadUsers = async (query = search) => {
     setLoading(true);
@@ -294,6 +325,11 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
       const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
       const res = await apiRequest<{ users: AdminUserItem[] }>(`/api/admin/users${qs}`, { token });
       setUsers(res.users);
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to load user directory.',
+      });
     } finally {
       setLoading(false);
     }
@@ -301,6 +337,7 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
 
   useEffect(() => {
     loadUsers('');
+    loadResetRequests();
   }, []);
 
   const toggleSuspend = async (u: AdminUserItem) => {
@@ -313,7 +350,10 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
       });
       await loadUsers();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Unable to update user.');
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update user.',
+      });
     }
   };
 
@@ -327,32 +367,141 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
       });
       await loadUsers();
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : 'Unable to update role.');
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update role.',
+      });
     }
   };
 
   const handleAdjustBalance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingUser) return;
-    await apiRequest(`/api/admin/users/${editingUser.id}`, {
-      method: 'PATCH',
-      token,
-      body: {
-        adjust_available_cents: Math.round(Number(deltaAvailable || 0) * 100),
-        adjust_withdrawal_cents: Math.round(Number(deltaWithdrawal || 0) * 100),
-      },
-    });
-    setEditingUser(null);
-    setDeltaAvailable('0');
-    setDeltaWithdrawal('0');
-    await loadUsers();
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/admin/users/${editingUser.id}`, {
+        method: 'PATCH',
+        token,
+        body: {
+          adjust_available_cents: Math.round(Number(deltaAvailable || 0) * 100),
+          adjust_withdrawal_cents: Math.round(Number(deltaWithdrawal || 0) * 100),
+        },
+      });
+      setEditingUser(null);
+      setDeltaAvailable('0');
+      setDeltaWithdrawal('0');
+      setFeedback({ type: 'ok', text: `Updated balances for @${editingUser.username}.` });
+      await loadUsers();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to adjust user balance.',
+      });
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setFeedback(null);
+    setSavingReset(true);
+    try {
+      await apiRequest(`/api/admin/users/${resetTarget.id}/reset-password`, {
+        method: 'POST',
+        token,
+        body: { new_password: newUserPassword },
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Password updated for @${resetTarget.username}. Share the new password securely with the user.`,
+      });
+      setResetTarget(null);
+      setNewUserPassword('');
+      await loadResetRequests();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to reset user password.',
+      });
+    } finally {
+      setSavingReset(false);
+    }
+  };
+
+  const dismissResetRequest = async (reqId: string) => {
+    try {
+      await apiRequest(`/api/admin/password-resets/${reqId}`, { method: 'DELETE', token });
+      await loadResetRequests();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to dismiss reset request.',
+      });
+    }
   };
 
   return (
     <div className="space-y-5">
       {feedback && (
-        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
-          {feedback}
+        <div
+          className={`px-4 py-3 rounded-lg border text-sm ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {resetRequests.length > 0 && (
+        <div className="bg-white border border-amber-300 rounded-xl overflow-hidden luminous-card">
+          <div className="bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 px-6 py-3 flex items-center justify-between text-slate-950">
+            <h3 className="font-display text-sm font-bold">
+              Pending Password Reset Requests ({resetRequests.length})
+            </h3>
+          </div>
+          <div className="divide-y divide-amber-100">
+            {resetRequests.map((req) => (
+              <div
+                key={req.id}
+                className="px-6 py-3 flex flex-wrap items-center justify-between gap-3 text-sm"
+              >
+                <div>
+                  <span className="font-semibold text-slate-900">{req.full_name}</span>{' '}
+                  <span className="text-slate-500 font-mono text-xs">
+                    @{req.username} · {req.email}
+                  </span>
+                  <span className="text-xs text-slate-400 ml-2">
+                    Requested {formatShortDate(req.requested_at)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetTarget({
+                        id: req.user_id,
+                        username: req.username,
+                        email: req.email,
+                      });
+                      setNewUserPassword('');
+                    }}
+                    className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold rounded-lg"
+                  >
+                    Set New Password
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dismissResetRequest(req.id)}
+                    className="px-3 py-1.5 border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -443,6 +592,17 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
                         >
                           <SlidersHorizontal className="w-3.5 h-3.5" />
                           <span>Balance</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetTarget({ id: u.id, username: u.username, email: u.email });
+                            setNewUserPassword('');
+                          }}
+                          className="px-2.5 py-1.5 bg-cyan-100 hover:bg-cyan-200 text-cyan-950 text-xs font-semibold rounded-lg inline-flex items-center gap-1"
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>Password</span>
                         </button>
                         <button
                           type="button"
@@ -538,6 +698,62 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
           </form>
         </div>
       )}
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-sky-950/50 backdrop-blur-xs">
+          <form
+            onSubmit={handleResetPassword}
+            className="bg-white border border-sky-200 rounded-xl max-w-md w-full overflow-hidden shadow-xl"
+          >
+            <div className="bg-gradient-to-r from-sky-600 to-blue-700 px-6 py-4 text-white flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold">
+                Reset Password (@{resetTarget.username})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setResetTarget(null)}
+                className="p-1.5 text-white/80 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600">
+                Set a temporary or replacement password for <strong>{resetTarget.email}</strong>.
+              </p>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">
+                  New Password (min 8 characters)
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={8}
+                  value={newUserPassword}
+                  onChange={(e) => setNewUserPassword(e.target.value)}
+                  placeholder="Enter strong new password"
+                  className="w-full px-3.5 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setResetTarget(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-sky-50 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingReset}
+                  className="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg"
+                >
+                  {savingReset ? 'Updating...' : 'Save Password'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
@@ -550,6 +766,8 @@ export const AdminJobsView: React.FC<{
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
 
   const loadJobs = async () => {
     setLoading(true);
@@ -559,6 +777,8 @@ export const AdminJobsView: React.FC<{
         { token }
       );
       setJobs(res.jobs);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to load jobs.');
     } finally {
       setLoading(false);
     }
@@ -569,23 +789,39 @@ export const AdminJobsView: React.FC<{
   }, [filter]);
 
   const updateJobStatus = async (jobId: string, status: string) => {
-    await apiRequest(`/api/admin/jobs/${jobId}`, {
-      method: 'PATCH',
-      token,
-      body: { status },
-    });
-    await loadJobs();
-    onRefreshOverview();
+    setFeedback(null);
+    if (status === 'completed' && confirmCloseId !== jobId) {
+      setConfirmCloseId(jobId);
+      return;
+    }
+    try {
+      await apiRequest(`/api/admin/jobs/${jobId}`, {
+        method: 'PATCH',
+        token,
+        body: { status },
+      });
+      setConfirmCloseId(null);
+      await loadJobs();
+      onRefreshOverview();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to update job status.');
+    }
   };
 
   return (
     <div className="space-y-5">
+      {feedback && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {feedback}
+        </div>
+      )}
+
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 text-white">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-display text-base font-semibold">Jobs</h2>
-            <div className="flex items-center gap-1 p-1 bg-sky-900/20 border border-white/25 rounded-lg">
-              {['all', 'pending', 'active', 'paused', 'rejected'].map((st) => (
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-sky-900/20 border border-white/25 rounded-lg">
+              {['all', 'pending', 'active', 'paused', 'completed', 'rejected'].map((st) => (
                 <button
                   key={st}
                   type="button"
@@ -685,6 +921,19 @@ export const AdminJobsView: React.FC<{
                             className="px-3 py-1 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold rounded-lg"
                           >
                             Resume
+                          </button>
+                        )}
+                        {(job.status === 'active' || job.status === 'paused') && (
+                          <button
+                            type="button"
+                            onClick={() => updateJobStatus(job.id, 'completed')}
+                            className={`px-3 py-1 text-xs font-semibold rounded-lg ${
+                              confirmCloseId === job.id
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-rose-100 hover:bg-rose-200 text-rose-800'
+                            }`}
+                          >
+                            {confirmCloseId === job.id ? 'Confirm Close' : 'Close & Refund'}
                           </button>
                         )}
                       </div>

@@ -10,6 +10,7 @@ export const ReferralsView: React.FC<{ token: string }> = ({ token }) => {
   const [totalCommission, setTotalCommission] = useState(0);
   const [referred, setReferred] = useState<ReferredUserItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -25,6 +26,7 @@ export const ReferralsView: React.FC<{ token: string }> = ({ token }) => {
         setTotalCommission(res.total_commission_cents);
         setReferred(res.referred_users);
       })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load referrals.'))
       .finally(() => setLoading(false));
   }, []);
 
@@ -45,6 +47,11 @@ export const ReferralsView: React.FC<{ token: string }> = ({ token }) => {
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 text-white">
           <h2 className="font-display text-base font-bold">
@@ -150,6 +157,8 @@ export const SupportView: React.FC<{
       if (!selected && res.messages.length > 0) {
         await selectThread(res.messages[0]);
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load support threads.');
     } finally {
       setLoading(false);
     }
@@ -162,11 +171,15 @@ export const SupportView: React.FC<{
   const selectThread = async (msg: SupportMessageItem) => {
     setSelected(msg);
     if (msg.is_read === 0) {
-      await apiRequest(`/api/support/${msg.id}/read`, { method: 'POST', token });
-      setMessages((prev) =>
-        prev.map((m) => (m.id === msg.id ? { ...m, is_read: 1 } : m))
-      );
-      onRefreshDashboard();
+      try {
+        await apiRequest(`/api/support/${msg.id}/read`, { method: 'POST', token });
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msg.id ? { ...m, is_read: 1 } : m))
+        );
+        onRefreshDashboard();
+      } catch {
+        // ignore non-fatal read receipt error
+      }
     }
   };
 
@@ -195,6 +208,11 @@ export const SupportView: React.FC<{
 
   return (
     <div className="space-y-5">
+      {error && !composerOpen && (
+        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800">
+          {error}
+        </div>
+      )}
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
         <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 flex items-center justify-between text-white">
           <h2 className="font-display text-base font-semibold">Support Messages</h2>

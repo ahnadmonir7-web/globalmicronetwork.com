@@ -219,6 +219,101 @@ async function creditWorkerAndReferrer(
   }
 }
 
+const SESSION_COOKIE = 'gmn_session';
+
+function parseCookie(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    const k = part.slice(0, eq).trim();
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(eq + 1).trim());
+      } catch {
+        return part.slice(eq + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(c: AppContext): boolean {
+  const proto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  if (proto === 'https') return true;
+  if (proto === 'http') return false;
+  return c.req.url.startsWith('https://');
+}
+
+function setSessionCookie(c: AppContext, token: string): void {
+  const secure = isHttpsRequest(c);
+  const attrs = secure
+    ? 'Path=/; HttpOnly; Max-Age=604800; Secure; SameSite=None; Partitioned'
+    : 'Path=/; HttpOnly; Max-Age=604800; SameSite=Lax';
+  c.header('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${attrs}`, {
+    append: true,
+  });
+}
+
+function clearSessionCookie(c: AppContext): void {
+  const secure = isHttpsRequest(c);
+  const attrs = secure
+    ? 'Path=/; HttpOnly; Max-Age=0; Secure; SameSite=None; Partitioned'
+    : 'Path=/; HttpOnly; Max-Age=0; SameSite=Lax';
+  c.header('Set-Cookie', `${SESSION_COOKIE}=; ${attrs}`, { append: true });
+}
+
+async function releaseExpiredBookings(db: D1Database): Promise<void> {
+  const rows = await db
+    .prepare(
+      `SELECT b.id, b.job_id, b.booked_at, j.time_limit_minutes, j.status AS job_status, j.reward_cents, j.employer_id
+       FROM bookings b
+       JOIN jobs j ON j.id = b.job_id
+       WHERE b.status = 'booked'`
+    )
+    .all<{
+      id: string;
+      job_id: string;
+      booked_at: string;
+      time_limit_minutes: number;
+      job_status: string;
+      reward_cents: number;
+      employer_id: string;
+    }>();
+
+  const nowMs = Date.now();
+  for (const row of rows.results) {
+    const bookedMs = Date.parse(row.booked_at);
+    if (!Number.isFinite(bookedMs)) continue;
+    const limitMs = Math.max(5, Number(row.time_limit_minutes || 60)) * 60_000;
+    if (nowMs <= bookedMs + limitMs) continue;
+
+    const expired = await db
+      .prepare(
+        `UPDATE bookings
+         SET status = 'cancelled', review_note = 'Booking expired after task time limit.'
+         WHERE id = ? AND status = 'booked'`
+      )
+      .bind(row.id)
+      .run();
+
+    if (expired.meta.changes === 1) {
+      if (row.job_status === 'completed' || row.job_status === 'rejected') {
+        await db
+          .prepare('UPDATE users SET available_balance_cents = available_balance_cents + ? WHERE id = ?')
+          .bind(row.reward_cents, row.employer_id)
+          .run();
+      } else {
+        await db
+          .prepare('UPDATE jobs SET remaining_slots = remaining_slots + 1 WHERE id = ?')
+          .bind(row.job_id)
+          .run();
+      }
+    }
+  }
+}
+
 export function createApiApp() {
   const app = new Hono<{ Bindings: AppBindings; Variables: AppVariables }>();
 
@@ -244,11 +339,34 @@ export function createApiApp() {
   async function requireAuth(c: AppContext, next: Next) {
     const authHeader = c.req.header('Authorization') || '';
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    if (!match) {
+    let rawToken = match ? match[1].trim() : null;
+    let usingCookie = false;
+
+    if (!rawToken) {
+      rawToken = parseCookie(c.req.header('Cookie'), SESSION_COOKIE);
+      usingCookie = Boolean(rawToken);
+    }
+
+    if (!rawToken) {
       return c.json({ error: 'Authentication required.' }, 401);
     }
+
+    if (usingCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method.toUpperCase())) {
+      const origin = c.req.header('origin');
+      const expectedHost = (c.req.header('x-forwarded-host') || c.req.header('host') || '').toLowerCase();
+      if (origin && expectedHost) {
+        try {
+          if (new URL(origin).host.toLowerCase() !== expectedHost) {
+            return c.json({ error: 'Cross-origin request blocked.' }, 403);
+          }
+        } catch {
+          return c.json({ error: 'Invalid request origin.' }, 403);
+        }
+      }
+    }
+
     const secret = resolveSessionSecret(c.env.SESSION_SECRET);
-    const payload = await verifySessionToken(match[1].trim(), secret);
+    const payload = await verifySessionToken(rawToken, secret);
     if (!payload) {
       return c.json({ error: 'Session expired or invalid. Please sign in again.' }, 401);
     }
@@ -273,13 +391,19 @@ export function createApiApp() {
     await next();
   }
 
-  app.get('/api/health', (c) => {
-    return c.json({ status: 'ok', runtime: 'web-standard' });
+  app.get('/api/health', async (c) => {
+    try {
+      await c.env.DB.prepare('SELECT 1 AS ok').first();
+      return c.json({ status: 'ok', db: 'ok', runtime: 'web-standard' });
+    } catch {
+      return c.json({ status: 'error', db: 'unavailable' }, 503);
+    }
   });
 
   // Public bootstrap for dynamic branding, active categories, payment methods, FAQs, and admin claim status
   app.get('/api/bootstrap', async (c) => {
     const db = c.env.DB;
+    await releaseExpiredBookings(db);
     const settings = await getSettingsMap(db);
     const adminRow = await db
       .prepare("SELECT id FROM users WHERE role = 'admin' LIMIT 1")
@@ -460,6 +584,7 @@ export function createApiApp() {
     const adminUser = await db.prepare('SELECT * FROM users WHERE id = ?').bind(adminId).first<UserRow>();
     const secret = resolveSessionSecret(c.env.SESSION_SECRET);
     const token = await signSessionToken(adminUser!.id, adminUser!.username, secret);
+    setSessionCookie(c, token);
 
     return c.json({ token, user: sanitizeUser(adminUser!) }, 201);
   });
@@ -510,6 +635,7 @@ export function createApiApp() {
 
     const secret = resolveSessionSecret(c.env.SESSION_SECRET);
     const token = await signSessionToken(adminUser!.id, adminUser!.username, secret);
+    setSessionCookie(c, token);
     return c.json({ token, user: sanitizeUser(adminUser!) });
   });
 
@@ -595,6 +721,7 @@ export function createApiApp() {
 
     const secret = resolveSessionSecret(c.env.SESSION_SECRET);
     const token = await signSessionToken(user.id, user.username, secret);
+    setSessionCookie(c, token);
 
     return c.json({ token, user: sanitizeUser(user) }, 201);
   });
@@ -635,6 +762,7 @@ export function createApiApp() {
 
     const secret = resolveSessionSecret(c.env.SESSION_SECRET);
     const token = await signSessionToken(user.id, user.username, secret);
+    setSessionCookie(c, token);
     return c.json({ token, user: sanitizeUser(user) });
   });
 
@@ -680,7 +808,13 @@ export function createApiApp() {
 
     const secret = resolveSessionSecret(c.env.SESSION_SECRET);
     const token = await signSessionToken(user.id, user.username, secret);
+    setSessionCookie(c, token);
     return c.json({ token, user: sanitizeUser(user) });
+  });
+
+  app.post('/api/auth/logout', (c) => {
+    clearSessionCookie(c);
+    return c.json({ ok: true });
   });
 
   app.post('/api/auth/forgot-password', async (c) => {
@@ -717,6 +851,7 @@ export function createApiApp() {
   app.get('/api/me', requireAuth, async (c) => {
     const user = c.get('authUser');
     const db = c.env.DB;
+    await releaseExpiredBookings(db);
 
     const pendingBookingsRow = await db
       .prepare("SELECT COUNT(*) AS count FROM bookings WHERE worker_id = ? AND status = 'booked'")
@@ -850,6 +985,7 @@ export function createApiApp() {
 
   // Marketplace Jobs
   app.get('/api/jobs', requireAuth, async (c) => {
+    await releaseExpiredBookings(c.env.DB);
     const user = c.get('authUser');
     const search = (c.req.query('q') || '').trim().toLowerCase();
     const category = (c.req.query('category') || '').trim();
@@ -1035,6 +1171,42 @@ export function createApiApp() {
     return c.json({ ok: true, status: nextStatus });
   });
 
+  app.post('/api/my-jobs/:id/cancel', requireAuth, async (c) => {
+    const user = c.get('authUser');
+    const jobId = c.req.param('id');
+
+    const job = await c.env.DB.prepare('SELECT * FROM jobs WHERE id = ? AND employer_id = ?')
+      .bind(jobId, user.id)
+      .first<JobRow>();
+    if (!job) {
+      return c.json({ error: 'Campaign not found.' }, 404);
+    }
+    if (!['active', 'paused', 'pending'].includes(job.status)) {
+      return c.json({ error: 'Campaign is already closed.' }, 400);
+    }
+
+    const updated = await c.env.DB.prepare(
+      "UPDATE jobs SET status = 'completed', remaining_slots = 0 WHERE id = ? AND employer_id = ? AND status IN ('active', 'paused', 'pending')"
+    )
+      .bind(job.id, user.id)
+      .run();
+
+    if (updated.meta.changes !== 1) {
+      return c.json({ error: 'Unable to close campaign right now.' }, 409);
+    }
+
+    const refundedCents = Math.max(0, job.remaining_slots) * Math.max(0, job.reward_cents);
+    if (refundedCents > 0) {
+      await c.env.DB.prepare(
+        'UPDATE users SET available_balance_cents = available_balance_cents + ? WHERE id = ?'
+      )
+        .bind(refundedCents, user.id)
+        .run();
+    }
+
+    return c.json({ ok: true, refunded_cents: refundedCents });
+  });
+
   app.get('/api/my-jobs/:id/submissions', requireAuth, async (c) => {
     const user = c.get('authUser');
     const jobId = c.req.param('id');
@@ -1060,6 +1232,7 @@ export function createApiApp() {
   });
 
   app.post('/api/jobs/:id/book', requireAuth, async (c) => {
+    await releaseExpiredBookings(c.env.DB);
     const user = c.get('authUser');
     const jobId = c.req.param('id');
 
@@ -1111,6 +1284,7 @@ export function createApiApp() {
   });
 
   app.get('/api/bookings', requireAuth, async (c) => {
+    await releaseExpiredBookings(c.env.DB);
     const user = c.get('authUser');
     const scope = c.req.query('scope') || 'all';
 
@@ -1281,9 +1455,17 @@ export function createApiApp() {
       .run();
 
     if (updated.meta.changes === 1) {
-      await c.env.DB.prepare('UPDATE jobs SET remaining_slots = remaining_slots + 1 WHERE id = ?')
-        .bind(job.id)
-        .run();
+      if (job.status === 'completed' || job.status === 'rejected') {
+        await c.env.DB.prepare(
+          'UPDATE users SET available_balance_cents = available_balance_cents + ? WHERE id = ?'
+        )
+          .bind(job.reward_cents, job.employer_id)
+          .run();
+      } else {
+        await c.env.DB.prepare('UPDATE jobs SET remaining_slots = remaining_slots + 1 WHERE id = ?')
+          .bind(job.id)
+          .run();
+      }
     }
 
     return c.json({ ok: true, status: 'rejected' });
@@ -1737,6 +1919,54 @@ export function createApiApp() {
     return c.json({ user: sanitizeUser(updated!) });
   });
 
+  app.get('/api/admin/password-resets', requireAuth, requireAdmin, async (c) => {
+    const rows = await c.env.DB.prepare(
+      `SELECT r.id, r.user_id, r.requested_at, u.username, u.email, u.full_name, u.role
+       FROM password_reset_requests r
+       JOIN users u ON u.id = r.user_id
+       ORDER BY r.requested_at DESC`
+    ).all();
+    return c.json({ requests: rows.results });
+  });
+
+  app.post('/api/admin/users/:id/reset-password', requireAuth, requireAdmin, async (c) => {
+    const targetId = c.req.param('id');
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    const newPassword = typeof body.new_password === 'string' ? body.new_password : '';
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      return c.json({ error: 'New password must be between 8 and 128 characters.' }, 400);
+    }
+
+    const target = await c.env.DB.prepare('SELECT id FROM users WHERE id = ?')
+      .bind(targetId)
+      .first<{ id: string }>();
+    if (!target) {
+      return c.json({ error: 'User not found.' }, 404);
+    }
+
+    const hash = await hashPassword(newPassword);
+    await c.env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+      .bind(hash, target.id)
+      .run();
+    await c.env.DB.prepare('DELETE FROM password_reset_requests WHERE user_id = ?')
+      .bind(target.id)
+      .run();
+
+    return c.json({ ok: true });
+  });
+
+  app.delete('/api/admin/password-resets/:id', requireAuth, requireAdmin, async (c) => {
+    const reqId = c.req.param('id');
+    await c.env.DB.prepare('DELETE FROM password_reset_requests WHERE id = ?').bind(reqId).run();
+    return c.json({ ok: true });
+  });
+
   app.get('/api/admin/jobs', requireAuth, requireAdmin, async (c) => {
     const statusFilter = (c.req.query('status') || '').trim();
     let sql = `
@@ -1832,16 +2062,27 @@ export function createApiApp() {
     const job = await c.env.DB.prepare('SELECT * FROM jobs WHERE id = ?').bind(jobId).first<JobRow>();
     if (!job) return c.json({ error: 'Job not found.' }, 404);
 
-    // If rejecting a pending user-submitted job, refund remaining escrow back to employer
-    if (job.status === 'pending' && nextStatus === 'rejected') {
-      const refund = job.reward_cents * job.remaining_slots;
-      if (refund > 0) {
-        await c.env.DB.prepare(
-          'UPDATE users SET available_balance_cents = available_balance_cents + ? WHERE id = ?'
-        )
-          .bind(refund, job.employer_id)
-          .run();
+    const closing =
+      ['pending', 'active', 'paused'].includes(job.status) &&
+      (nextStatus === 'rejected' || nextStatus === 'completed');
+
+    if (closing) {
+      const upd = await c.env.DB.prepare(
+        "UPDATE jobs SET status = ?, remaining_slots = 0 WHERE id = ? AND status IN ('pending', 'active', 'paused')"
+      )
+        .bind(nextStatus, job.id)
+        .run();
+      if (upd.meta.changes === 1) {
+        const refund = Math.max(0, job.reward_cents) * Math.max(0, job.remaining_slots);
+        if (refund > 0) {
+          await c.env.DB.prepare(
+            'UPDATE users SET available_balance_cents = available_balance_cents + ? WHERE id = ?'
+          )
+            .bind(refund, job.employer_id)
+            .run();
+        }
       }
+      return c.json({ ok: true, status: nextStatus });
     }
 
     await c.env.DB.prepare('UPDATE jobs SET status = ? WHERE id = ?').bind(nextStatus, job.id).run();
