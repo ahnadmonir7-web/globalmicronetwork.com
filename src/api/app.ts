@@ -75,6 +75,9 @@ interface PaymentMethodRow {
   name: string;
   instructions: string;
   account_label: string;
+  currency_code: string;
+  currency_symbol: string;
+  exchange_rate: number;
   min_amount_cents: number;
   max_amount_cents: number;
   fee_percent: number;
@@ -88,6 +91,9 @@ interface DepositRow {
   user_id: string;
   method: string;
   amount_cents: number;
+  gateway_currency: string;
+  gateway_symbol: string;
+  gateway_amount: number;
   reference_code: string;
   proof_note: string | null;
   status: string;
@@ -101,6 +107,9 @@ interface WithdrawalRow {
   destination: string;
   amount_cents: number;
   fee_cents: number;
+  gateway_currency: string;
+  gateway_symbol: string;
+  gateway_amount: number;
   status: string;
   created_at: string;
 }
@@ -169,6 +178,45 @@ async function getSettingsMap(db: D1Database): Promise<Record<string, string>> {
     map[r.key] = r.value;
   }
   return map;
+}
+
+let cachedDbSessionSecret: string | null = null;
+
+async function getEffectiveSessionSecret(db: D1Database, configured?: string): Promise<string> {
+  if (configured && configured.trim().length >= 16) {
+    return configured.trim();
+  }
+  if (cachedDbSessionSecret) {
+    return cachedDbSessionSecret;
+  }
+  try {
+    const existing = await db
+      .prepare("SELECT value FROM app_secrets WHERE key = 'session_secret'")
+      .first<{ value: string }>();
+    if (existing?.value && existing.value.length >= 32) {
+      cachedDbSessionSecret = existing.value;
+      return existing.value;
+    }
+    const bytes = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    await db
+      .prepare("INSERT OR IGNORE INTO app_secrets (key, value) VALUES ('session_secret', ?)")
+      .bind(hex)
+      .run();
+    const saved = await db
+      .prepare("SELECT value FROM app_secrets WHERE key = 'session_secret'")
+      .first<{ value: string }>();
+    if (saved?.value) {
+      cachedDbSessionSecret = saved.value;
+      return saved.value;
+    }
+  } catch {
+    // Fallback to process-local secret
+  }
+  return resolveSessionSecret(configured);
 }
 
 async function creditWorkerAndReferrer(
@@ -353,10 +401,13 @@ export function createApiApp() {
 
     if (usingCookie && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(c.req.method.toUpperCase())) {
       const origin = c.req.header('origin');
-      const expectedHost = (c.req.header('x-forwarded-host') || c.req.header('host') || '').toLowerCase();
-      if (origin && expectedHost) {
+      const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim().toLowerCase();
+      const rawHost = c.req.header('host')?.trim().toLowerCase();
+      const allowedHosts = [forwardedHost, rawHost].filter(Boolean) as string[];
+      if (origin && allowedHosts.length > 0) {
         try {
-          if (new URL(origin).host.toLowerCase() !== expectedHost) {
+          const originHost = new URL(origin).host.toLowerCase();
+          if (!allowedHosts.includes(originHost)) {
             return c.json({ error: 'Cross-origin request blocked.' }, 403);
           }
         } catch {
@@ -365,7 +416,7 @@ export function createApiApp() {
       }
     }
 
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const secret = await getEffectiveSessionSecret(c.env.DB, c.env.SESSION_SECRET);
     const payload = await verifySessionToken(rawToken, secret);
     if (!payload) {
       return c.json({ error: 'Session expired or invalid. Please sign in again.' }, 401);
@@ -582,7 +633,7 @@ export function createApiApp() {
       .run();
 
     const adminUser = await db.prepare('SELECT * FROM users WHERE id = ?').bind(adminId).first<UserRow>();
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const secret = await getEffectiveSessionSecret(db, c.env.SESSION_SECRET);
     const token = await signSessionToken(adminUser!.id, adminUser!.username, secret);
     setSessionCookie(c, token);
 
@@ -633,7 +684,7 @@ export function createApiApp() {
       adminUser = await db.prepare('SELECT * FROM users WHERE id = ?').bind(adminId).first<UserRow>();
     }
 
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const secret = await getEffectiveSessionSecret(db, c.env.SESSION_SECRET);
     const token = await signSessionToken(adminUser!.id, adminUser!.username, secret);
     setSessionCookie(c, token);
     return c.json({ token, user: sanitizeUser(adminUser!) });
@@ -719,7 +770,7 @@ export function createApiApp() {
       return c.json({ error: 'Failed to create account.' }, 500);
     }
 
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const secret = await getEffectiveSessionSecret(c.env.DB, c.env.SESSION_SECRET);
     const token = await signSessionToken(user.id, user.username, secret);
     setSessionCookie(c, token);
 
@@ -760,7 +811,7 @@ export function createApiApp() {
       return c.json({ error: 'Invalid username/email or password.' }, 401);
     }
 
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const secret = await getEffectiveSessionSecret(c.env.DB, c.env.SESSION_SECRET);
     const token = await signSessionToken(user.id, user.username, secret);
     setSessionCookie(c, token);
     return c.json({ token, user: sanitizeUser(user) });
@@ -806,7 +857,7 @@ export function createApiApp() {
       return c.json({ error: 'Administrator account is suspended.' }, 403);
     }
 
-    const secret = resolveSessionSecret(c.env.SESSION_SECRET);
+    const secret = await getEffectiveSessionSecret(c.env.DB, c.env.SESSION_SECRET);
     const token = await signSessionToken(user.id, user.username, secret);
     setSessionCookie(c, token);
     return c.json({ token, user: sanitizeUser(user) });
@@ -1493,7 +1544,6 @@ export function createApiApp() {
 
     const methodId = typeof body.method_id === 'string' ? body.method_id.trim() : '';
     const methodName = typeof body.method === 'string' ? body.method.trim() : '';
-    const amountCents = Math.round(Number(body.amount_cents));
     const referenceCode =
       typeof body.reference_code === 'string' && body.reference_code.trim()
         ? body.reference_code.trim()
@@ -1515,16 +1565,33 @@ export function createApiApp() {
     if (!pm) {
       return c.json({ error: 'Selected deposit method is unavailable.' }, 400);
     }
+
+    const gwCode = (pm.currency_code || 'USD').toUpperCase();
+    const gwSymbol = pm.currency_symbol || '$';
+    const gwRate = Number(pm.exchange_rate) > 0 ? Number(pm.exchange_rate) : 1;
+
+    let amountCents: number;
+    let gatewayAmount: number;
+    if (typeof body.gateway_amount === 'number' && Number.isFinite(body.gateway_amount) && body.gateway_amount > 0) {
+      gatewayAmount = Number(body.gateway_amount.toFixed(2));
+      amountCents = Math.round((gatewayAmount / gwRate) * 100);
+    } else {
+      amountCents = Math.round(Number(body.amount_cents));
+      gatewayAmount = Number(((amountCents / 100) * gwRate).toFixed(2));
+    }
+
     if (
       !Number.isFinite(amountCents) ||
       amountCents < pm.min_amount_cents ||
       amountCents > pm.max_amount_cents
     ) {
+      const minLocal = ((pm.min_amount_cents / 100) * gwRate).toFixed(2);
+      const maxLocal = ((pm.max_amount_cents / 100) * gwRate).toFixed(2);
       return c.json(
         {
-          error: `Amount for ${pm.name} must be between $${(pm.min_amount_cents / 100).toFixed(
-            2
-          )} and $${(pm.max_amount_cents / 100).toFixed(2)}.`,
+          error: `Amount for ${pm.name} must be between ${gwSymbol}${minLocal} ${gwCode} and ${gwSymbol}${maxLocal} ${gwCode} ($${(
+            pm.min_amount_cents / 100
+          ).toFixed(2)} – $${(pm.max_amount_cents / 100).toFixed(2)}).`,
         },
         400
       );
@@ -1536,10 +1603,22 @@ export function createApiApp() {
     const status = isInstant ? 'completed' : 'pending';
 
     await c.env.DB.prepare(
-      `INSERT INTO deposits (id, user_id, method, amount_cents, reference_code, proof_note, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO deposits (id, user_id, method, amount_cents, gateway_currency, gateway_symbol, gateway_amount, reference_code, proof_note, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-      .bind(depositId, user.id, pm.name, amountCents, referenceCode, proofNote || null, status, now)
+      .bind(
+        depositId,
+        user.id,
+        pm.name,
+        amountCents,
+        gwCode,
+        gwSymbol,
+        gatewayAmount,
+        referenceCode,
+        proofNote || null,
+        status,
+        now
+      )
       .run();
 
     if (isInstant) {
@@ -1580,7 +1659,6 @@ export function createApiApp() {
     const methodId = typeof body.method_id === 'string' ? body.method_id.trim() : '';
     const methodName = typeof body.method === 'string' ? body.method.trim() : '';
     const destination = typeof body.destination === 'string' ? body.destination.trim() : '';
-    const amountCents = Math.round(Number(body.amount_cents));
 
     const pm = methodId
       ? await c.env.DB.prepare(
@@ -1600,16 +1678,28 @@ export function createApiApp() {
     if (destination.length < 4 || destination.length > 140) {
       return c.json({ error: 'Please enter a valid payout destination.' }, 400);
     }
+
+    const gwCode = (pm.currency_code || 'USD').toUpperCase();
+    const gwSymbol = pm.currency_symbol || '$';
+    const gwRate = Number(pm.exchange_rate) > 0 ? Number(pm.exchange_rate) : 1;
+
+    let amountCents: number;
+    if (typeof body.gateway_amount === 'number' && Number.isFinite(body.gateway_amount) && body.gateway_amount > 0) {
+      amountCents = Math.round((body.gateway_amount / gwRate) * 100);
+    } else {
+      amountCents = Math.round(Number(body.amount_cents));
+    }
+
     if (
       !Number.isFinite(amountCents) ||
       amountCents < pm.min_amount_cents ||
       amountCents > pm.max_amount_cents
     ) {
+      const minLocal = ((pm.min_amount_cents / 100) * gwRate).toFixed(2);
+      const maxLocal = ((pm.max_amount_cents / 100) * gwRate).toFixed(2);
       return c.json(
         {
-          error: `Amount for ${pm.name} must be between $${(pm.min_amount_cents / 100).toFixed(
-            2
-          )} and $${(pm.max_amount_cents / 100).toFixed(2)}.`,
+          error: `Amount for ${pm.name} must be between ${gwSymbol}${minLocal} ${gwCode} and ${gwSymbol}${maxLocal} ${gwCode}.`,
         },
         400
       );
@@ -1627,13 +1717,25 @@ export function createApiApp() {
 
     const withdrawalId = randomId('wd');
     const feeCents = Math.round(amountCents * (pm.fee_percent / 100));
+    const netGatewayAmount = Number((((amountCents - feeCents) / 100) * gwRate).toFixed(2));
     const now = new Date().toISOString();
 
     await c.env.DB.prepare(
-      `INSERT INTO withdrawals (id, user_id, method, destination, amount_cents, fee_cents, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`
+      `INSERT INTO withdrawals (id, user_id, method, destination, amount_cents, fee_cents, gateway_currency, gateway_symbol, gateway_amount, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`
     )
-      .bind(withdrawalId, user.id, pm.name, destination, amountCents, feeCents, now)
+      .bind(
+        withdrawalId,
+        user.id,
+        pm.name,
+        destination,
+        amountCents,
+        feeCents,
+        gwCode,
+        gwSymbol,
+        netGatewayAmount,
+        now
+      )
       .run();
 
     const withdrawal = await c.env.DB.prepare('SELECT * FROM withdrawals WHERE id = ?')
@@ -1860,6 +1962,55 @@ export function createApiApp() {
     return c.json({ users: rows.results });
   });
 
+  app.post('/api/admin/users', requireAuth, requireAdmin, async (c) => {
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    const fullName = typeof body.full_name === 'string' ? body.full_name.trim() : '';
+    const username = typeof body.username === 'string' ? body.username.trim().toLowerCase() : '';
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const country = typeof body.country === 'string' && body.country.trim() ? body.country.trim() : 'Bangladesh';
+    const role = body.role === 'admin' ? 'admin' : 'user';
+    const availableCents = Math.max(0, Math.round(Number(body.available_balance_cents ?? 0)));
+
+    if (fullName.length < 2) return c.json({ error: 'Full name is required.' }, 400);
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) {
+      return c.json({ error: 'Username must be 3-24 lowercase letters, numbers, or underscores.' }, 400);
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ error: 'Valid email address is required.' }, 400);
+    }
+    if (password.length < 8) {
+      return c.json({ error: 'Password must be at least 8 characters.' }, 400);
+    }
+
+    const existing = await c.env.DB.prepare('SELECT id FROM users WHERE lower(username) = ? OR lower(email) = ?')
+      .bind(username, email)
+      .first();
+    if (existing) {
+      return c.json({ error: 'Username or email is already in use.' }, 409);
+    }
+
+    const id = randomId(role === 'admin' ? 'adm' : 'usr');
+    const hash = await hashPassword(password);
+    const now = new Date().toISOString();
+
+    await c.env.DB.prepare(
+      `INSERT INTO users (id, full_name, username, email, password_hash, country, referrer_id, referral_code, available_balance_cents, withdrawal_balance_cents, role, is_suspended, is_demo, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, 0, 0, ?)`
+    )
+      .bind(id, fullName, username, email, hash, country, randomCode(8), availableCents, role, now)
+      .run();
+
+    const created = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first<UserRow>();
+    return c.json({ user: sanitizeUser(created!) }, 201);
+  });
+
   app.patch('/api/admin/users/:id', requireAuth, requireAdmin, async (c) => {
     const adminUser = c.get('authUser');
     const targetId = c.req.param('id');
@@ -1875,6 +2026,32 @@ export function createApiApp() {
       .first<UserRow>();
     if (!target) {
       return c.json({ error: 'User not found.' }, 404);
+    }
+
+    if (typeof body.full_name === 'string' && body.full_name.trim().length >= 2) {
+      await c.env.DB.prepare('UPDATE users SET full_name = ? WHERE id = ?')
+        .bind(body.full_name.trim().slice(0, 80), target.id)
+        .run();
+    }
+
+    if (typeof body.email === 'string' && body.email.trim()) {
+      const nextEmail = body.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+        return c.json({ error: 'Please enter a valid email address.' }, 400);
+      }
+      const dupEmail = await c.env.DB.prepare('SELECT id FROM users WHERE lower(email) = ? AND id != ?')
+        .bind(nextEmail, target.id)
+        .first();
+      if (dupEmail) return c.json({ error: 'Email is already in use by another account.' }, 409);
+      await c.env.DB.prepare('UPDATE users SET email = ? WHERE id = ?')
+        .bind(nextEmail, target.id)
+        .run();
+    }
+
+    if (typeof body.country === 'string' && body.country.trim()) {
+      await c.env.DB.prepare('UPDATE users SET country = ? WHERE id = ?')
+        .bind(body.country.trim().slice(0, 80), target.id)
+        .run();
     }
 
     if (typeof body.is_suspended === 'boolean') {
@@ -1917,6 +2094,84 @@ export function createApiApp() {
       .bind(target.id)
       .first<UserRow>();
     return c.json({ user: sanitizeUser(updated!) });
+  });
+
+  app.patch('/api/admin/account', requireAuth, requireAdmin, async (c) => {
+    const adminUser = c.get('authUser');
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    const fullName =
+      typeof body.full_name === 'string' && body.full_name.trim().length >= 2
+        ? body.full_name.trim().slice(0, 80)
+        : adminUser.full_name;
+    const username =
+      typeof body.username === 'string' && body.username.trim()
+        ? body.username.trim().toLowerCase()
+        : adminUser.username;
+    const email =
+      typeof body.email === 'string' && body.email.trim()
+        ? body.email.trim().toLowerCase()
+        : adminUser.email;
+    const currentPassword = typeof body.current_password === 'string' ? body.current_password : '';
+    const newPassword = typeof body.new_password === 'string' ? body.new_password : '';
+
+    if (!/^[a-z0-9_]{3,24}$/.test(username)) {
+      return c.json({ error: 'Username must be 3-24 lowercase letters, numbers, or underscores.' }, 400);
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return c.json({ error: 'Please enter a valid administrator email address.' }, 400);
+    }
+
+    const sensitiveChange =
+      username !== adminUser.username || email !== adminUser.email || newPassword.length > 0;
+    if (sensitiveChange) {
+      if (!currentPassword) {
+        return c.json(
+          { error: 'Enter your current administrator password to change username, email, or password.' },
+          400
+        );
+      }
+      const valid = await verifyPassword(currentPassword, adminUser.password_hash);
+      if (!valid) {
+        return c.json({ error: 'Current administrator password is incorrect.' }, 401);
+      }
+    }
+
+    if (newPassword && (newPassword.length < 8 || newPassword.length > 128)) {
+      return c.json({ error: 'New password must be between 8 and 128 characters.' }, 400);
+    }
+
+    if (username !== adminUser.username || email !== adminUser.email) {
+      const dup = await c.env.DB.prepare(
+        'SELECT id FROM users WHERE (lower(username) = ? OR lower(email) = ?) AND id != ?'
+      )
+        .bind(username, email, adminUser.id)
+        .first();
+      if (dup) {
+        return c.json({ error: 'Username or email is already used by another account.' }, 409);
+      }
+    }
+
+    const nextHash = newPassword ? await hashPassword(newPassword) : adminUser.password_hash;
+    await c.env.DB.prepare(
+      'UPDATE users SET full_name = ?, username = ?, email = ?, password_hash = ? WHERE id = ?'
+    )
+      .bind(fullName, username, email, nextHash, adminUser.id)
+      .run();
+
+    const updated = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(adminUser.id)
+      .first<UserRow>();
+    const secret = await getEffectiveSessionSecret(c.env.DB, c.env.SESSION_SECRET);
+    const token = await signSessionToken(updated!.id, updated!.username, secret);
+    setSessionCookie(c, token);
+
+    return c.json({ user: sanitizeUser(updated!), token });
   });
 
   app.get('/api/admin/password-resets', requireAuth, requireAdmin, async (c) => {
@@ -2347,6 +2602,20 @@ export function createApiApp() {
         : kind === 'deposit'
         ? 'Transaction Reference'
         : 'Payout Account';
+    const currencyCode =
+      typeof body.currency_code === 'string' && body.currency_code.trim()
+        ? body.currency_code.trim().toUpperCase().slice(0, 8)
+        : 'USD';
+    const currencySymbol =
+      typeof body.currency_symbol === 'string' && body.currency_symbol.trim()
+        ? body.currency_symbol.trim().slice(0, 6)
+        : currencyCode === 'BDT'
+        ? '৳'
+        : '$';
+    const exchangeRate =
+      typeof body.exchange_rate === 'number' && Number.isFinite(body.exchange_rate) && body.exchange_rate > 0
+        ? body.exchange_rate
+        : 1;
     const minAmountCents = Math.max(100, Math.round(Number(body.min_amount_cents ?? 500)));
     const maxAmountCents = Math.max(minAmountCents, Math.round(Number(body.max_amount_cents ?? 500000)));
     const feePercent = Math.max(0, Math.min(50, Number(body.fee_percent ?? 0)));
@@ -2358,8 +2627,8 @@ export function createApiApp() {
 
     const id = randomId('pm');
     await c.env.DB.prepare(
-      `INSERT INTO payment_methods (id, kind, name, instructions, account_label, min_amount_cents, max_amount_cents, fee_percent, is_instant, is_active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO payment_methods (id, kind, name, instructions, account_label, currency_code, currency_symbol, exchange_rate, min_amount_cents, max_amount_cents, fee_percent, is_instant, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
       .bind(
         id,
@@ -2367,6 +2636,9 @@ export function createApiApp() {
         name,
         instructions,
         accountLabel,
+        currencyCode,
+        currencySymbol,
+        exchangeRate,
         minAmountCents,
         maxAmountCents,
         feePercent,
@@ -2405,6 +2677,18 @@ export function createApiApp() {
       typeof body.account_label === 'string' && body.account_label.trim()
         ? body.account_label.trim()
         : pm.account_label;
+    const currencyCode =
+      typeof body.currency_code === 'string' && body.currency_code.trim()
+        ? body.currency_code.trim().toUpperCase().slice(0, 8)
+        : pm.currency_code || 'USD';
+    const currencySymbol =
+      typeof body.currency_symbol === 'string' && body.currency_symbol.trim()
+        ? body.currency_symbol.trim().slice(0, 6)
+        : pm.currency_symbol || '$';
+    const exchangeRate =
+      typeof body.exchange_rate === 'number' && Number.isFinite(body.exchange_rate) && body.exchange_rate > 0
+        ? body.exchange_rate
+        : pm.exchange_rate || 1;
     const minAmountCents =
       typeof body.min_amount_cents === 'number'
         ? Math.max(100, Math.round(body.min_amount_cents))
@@ -2428,13 +2712,16 @@ export function createApiApp() {
 
     await c.env.DB.prepare(
       `UPDATE payment_methods
-       SET name = ?, instructions = ?, account_label = ?, min_amount_cents = ?, max_amount_cents = ?, fee_percent = ?, is_instant = ?, is_active = ?
+       SET name = ?, instructions = ?, account_label = ?, currency_code = ?, currency_symbol = ?, exchange_rate = ?, min_amount_cents = ?, max_amount_cents = ?, fee_percent = ?, is_instant = ?, is_active = ?
        WHERE id = ?`
     )
       .bind(
         name,
         instructions,
         accountLabel,
+        currencyCode,
+        currencySymbol,
+        exchangeRate,
         minAmountCents,
         maxAmountCents,
         feePercent,
@@ -2633,6 +2920,21 @@ export function createApiApp() {
         body.require_job_approval === true || body.require_job_approval === '1' ? '1' : '0',
       ]);
     }
+    if (typeof body.default_currency === 'string' && body.default_currency.trim()) {
+      updates.push(['default_currency', body.default_currency.trim().toUpperCase().slice(0, 8)]);
+    }
+    if (typeof body.support_email === 'string') {
+      updates.push(['support_email', body.support_email.trim().slice(0, 120)]);
+    }
+    if (body.maintenance_mode !== undefined) {
+      updates.push([
+        'maintenance_mode',
+        body.maintenance_mode === true || body.maintenance_mode === '1' ? '1' : '0',
+      ]);
+    }
+    if (typeof body.maintenance_message === 'string') {
+      updates.push(['maintenance_message', body.maintenance_message.trim().slice(0, 320)]);
+    }
 
     for (const [k, v] of updates) {
       await c.env.DB.prepare(
@@ -2644,6 +2946,62 @@ export function createApiApp() {
 
     const settings = await getSettingsMap(c.env.DB);
     return c.json({ settings });
+  });
+
+  app.put('/api/admin/currencies', requireAuth, requireAdmin, async (c) => {
+    let body: Record<string, unknown>;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    const rawList = Array.isArray(body.currencies) ? body.currencies : [];
+    const normalized: { code: string; name: string; symbol: string; rate_to_usd: number; is_active: boolean }[] = [];
+    const seen = new Set<string>();
+
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const code = typeof rec.code === 'string' ? rec.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) : '';
+      const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 48) : code;
+      const symbol = typeof rec.symbol === 'string' && rec.symbol.trim() ? rec.symbol.trim().slice(0, 6) : code;
+      const rate = Number(rec.rate_to_usd);
+      if (!code || seen.has(code) || !Number.isFinite(rate) || rate <= 0) continue;
+      seen.add(code);
+      normalized.push({
+        code,
+        name: name || code,
+        symbol,
+        rate_to_usd: code === 'USD' ? 1 : Number(rate.toFixed(6)),
+        is_active: code === 'USD' ? true : rec.is_active !== false,
+      });
+    }
+
+    if (!seen.has('USD')) {
+      normalized.unshift({ code: 'USD', name: 'US Dollar', symbol: '$', rate_to_usd: 1, is_active: true });
+    }
+
+    const requestedDefault =
+      typeof body.default_currency === 'string' ? body.default_currency.trim().toUpperCase() : 'USD';
+    const validDefault = normalized.find((cur) => cur.code === requestedDefault && cur.is_active)
+      ? requestedDefault
+      : 'USD';
+
+    await c.env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('currencies_json', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    )
+      .bind(JSON.stringify(normalized))
+      .run();
+
+    await c.env.DB.prepare(
+      "INSERT INTO site_settings (key, value) VALUES ('default_currency', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    )
+      .bind(validDefault)
+      .run();
+
+    const settings = await getSettingsMap(c.env.DB);
+    return c.json({ settings, currencies: normalized, default_currency: validDefault });
   });
 
   return app;

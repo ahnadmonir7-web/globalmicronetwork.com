@@ -1,17 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import {
   Briefcase,
+  Coins,
+  CreditCard,
+  Download,
   Flag,
   KeyRound,
   Landmark,
+  Pencil,
   PiggyBank,
   RefreshCw,
   Search,
+  Settings,
   Shield,
   SlidersHorizontal,
+  UserPlus,
   X,
 } from 'lucide-react';
-import { apiRequest, formatCents, formatShortDate } from '../lib/api';
+import { apiRequest, downloadCsv, formatCents, formatShortDate } from '../lib/api';
 import type {
   AdminNavSection,
   AdminOverviewPayload,
@@ -203,6 +209,40 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       </div>
 
+      {/* Quick Admin Shortcuts */}
+      <div className="bg-white border border-sky-200 rounded-xl p-5 luminous-card">
+        <h3 className="font-display text-sm font-bold text-slate-900 mb-3">
+          Quick Admin Controls
+        </h3>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+          {(
+            [
+              { id: 'admin-currencies', label: 'Currencies & BDT', icon: Coins },
+              { id: 'admin-deposit-methods', label: 'Deposit Gateways', icon: CreditCard },
+              { id: 'admin-withdrawal-methods', label: 'Payout Gateways', icon: Landmark },
+              { id: 'admin-users', label: 'Add Admin / Users', icon: UserPlus },
+              { id: 'admin-account', label: 'Admin Email & Pass', icon: KeyRound },
+              { id: 'admin-settings', label: 'Site & Maintenance', icon: Settings },
+            ] as { id: AdminNavSection; label: string; icon: React.ComponentType<{ className?: string }> }[]
+          ).map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onNavigate(item.id)}
+                className="p-3 rounded-lg bg-sky-50/70 hover:bg-sky-100 border border-sky-200 text-left transition-colors flex items-center gap-2"
+              >
+                <Icon className="w-4 h-4 text-sky-700 shrink-0" />
+                <span className="text-xs font-semibold text-slate-900 truncate">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Live Announcement Editor matching reference screenshot */}
       <form
         onSubmit={handleSaveAnnouncement}
@@ -298,6 +338,19 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
   const [editingUser, setEditingUser] = useState<AdminUserItem | null>(null);
   const [deltaAvailable, setDeltaAvailable] = useState('0');
   const [deltaWithdrawal, setDeltaWithdrawal] = useState('0');
+  const [profileTarget, setProfileTarget] = useState<AdminUserItem | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editCountry, setEditCountry] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [newFullName, setNewFullName] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newCountry, setNewCountry] = useState('Bangladesh');
+  const [newRole, setNewRole] = useState<'user' | 'admin'>('user');
+  const [newAccountPassword, setNewAccountPassword] = useState('');
+  const [newInitialBalance, setNewInitialBalance] = useState('0');
+  const [creatingUser, setCreatingUser] = useState(false);
   const [resetTarget, setResetTarget] = useState<{
     id: string;
     username: string;
@@ -440,6 +493,67 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
     }
   };
 
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setCreatingUser(true);
+    try {
+      await apiRequest('/api/admin/users', {
+        method: 'POST',
+        token,
+        body: {
+          full_name: newFullName,
+          username: newUsername,
+          email: newEmail,
+          password: newAccountPassword,
+          country: newCountry,
+          role: newRole,
+          available_balance_cents: Math.round(Number(newInitialBalance || 0) * 100),
+        },
+      });
+      setCreateOpen(false);
+      setNewFullName('');
+      setNewUsername('');
+      setNewEmail('');
+      setNewAccountPassword('');
+      setNewInitialBalance('0');
+      setFeedback({ type: 'ok', text: `Created ${newRole} account @${newUsername}.` });
+      await loadUsers();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to create user.',
+      });
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileTarget) return;
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/admin/users/${profileTarget.id}`, {
+        method: 'PATCH',
+        token,
+        body: {
+          full_name: editFullName,
+          email: editEmail,
+          country: editCountry,
+        },
+      });
+      setProfileTarget(null);
+      setFeedback({ type: 'ok', text: `Updated profile details for @${profileTarget.username}.` });
+      await loadUsers();
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to update member profile.',
+      });
+    }
+  };
+
   return (
     <div className="space-y-5">
       {feedback && (
@@ -506,8 +620,43 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
       )}
 
       <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
-        <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 text-white">
-          <h2 className="font-display text-base font-semibold">Manage Users</h2>
+        <div className="bg-gradient-to-r from-sky-500 via-cyan-500 to-emerald-500 px-6 py-3.5 text-white flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-base font-semibold">Manage Users &amp; Admins</h2>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                downloadCsv(
+                  'members.csv',
+                  ['ID', 'Full Name', 'Username', 'Email', 'Country', 'Role', 'Available USD', 'Withdrawable USD', 'Suspended', 'Created'],
+                  users.map((u) => [
+                    u.id,
+                    u.full_name,
+                    u.username,
+                    u.email,
+                    u.country,
+                    u.role,
+                    (u.available_balance_cents / 100).toFixed(2),
+                    (u.withdrawal_balance_cents / 100).toFixed(2),
+                    u.is_suspended === 1 ? 'Yes' : 'No',
+                    u.created_at,
+                  ])
+                )
+              }
+              className="px-3 py-1.5 bg-white/90 hover:bg-white text-sky-900 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 shadow-xs"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="px-3.5 py-1.5 bg-gradient-to-r from-amber-300 to-yellow-300 hover:from-amber-400 hover:to-yellow-400 text-slate-950 text-xs font-semibold rounded-md inline-flex items-center gap-1.5 shadow-xs"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Add User / Admin</span>
+            </button>
+          </div>
         </div>
 
         <form
@@ -580,7 +729,20 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
                       )}
                     </td>
                     <td className="py-3.5 px-6 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-2">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProfileTarget(u);
+                            setEditFullName(u.full_name);
+                            setEditEmail(u.email);
+                            setEditCountry(u.country);
+                          }}
+                          className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-semibold rounded-lg inline-flex items-center gap-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Info</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -748,6 +910,198 @@ export const AdminUsersView: React.FC<{ token: string }> = ({ token }) => {
                   className="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg"
                 >
                   {savingReset ? 'Updating...' : 'Save Password'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {createOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-sky-950/50 backdrop-blur-xs overflow-y-auto">
+          <form
+            onSubmit={handleCreateUser}
+            className="bg-white border border-sky-200 rounded-xl max-w-md w-full overflow-hidden shadow-xl my-6"
+          >
+            <div className="bg-gradient-to-r from-sky-600 to-emerald-600 px-6 py-4 text-white flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold">Add New Member / Admin</h3>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="p-1.5 text-white/80 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-3.5">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={newFullName}
+                    onChange={(e) => setNewFullName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Username</label>
+                  <input
+                    type="text"
+                    required
+                    value={newUsername}
+                    onChange={(e) =>
+                      setNewUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Country</label>
+                  <input
+                    type="text"
+                    required
+                    value={newCountry}
+                    onChange={(e) => setNewCountry(e.target.value)}
+                    className="w-full px-3 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
+                  <select
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value === 'admin' ? 'admin' : 'user')}
+                    className="w-full px-3 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg font-semibold"
+                  >
+                    <option value="user">Member (User)</option>
+                    <option value="admin">Administrator</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Password</label>
+                  <input
+                    type="text"
+                    required
+                    minLength={8}
+                    value={newAccountPassword}
+                    onChange={(e) => setNewAccountPassword(e.target.value)}
+                    placeholder="Min 8 chars"
+                    className="w-full px-3 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Initial Escrow (USD)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={newInitialBalance}
+                    onChange={(e) => setNewInitialBalance(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-sky-50 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingUser}
+                  className="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg"
+                >
+                  {creatingUser ? 'Creating...' : 'Create Account'}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {profileTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-sky-950/50 backdrop-blur-xs">
+          <form
+            onSubmit={handleSaveProfile}
+            className="bg-white border border-sky-200 rounded-xl max-w-md w-full overflow-hidden shadow-xl"
+          >
+            <div className="bg-gradient-to-r from-sky-500 to-emerald-500 px-6 py-4 text-white flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold">
+                Edit Member Info (@{profileTarget.username})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setProfileTarget(null)}
+                className="p-1.5 text-white/80 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Country</label>
+                <input
+                  type="text"
+                  required
+                  value={editCountry}
+                  onChange={(e) => setEditCountry(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setProfileTarget(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-sky-50 rounded-lg"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-sm font-semibold rounded-lg"
+                >
+                  Save Details
                 </button>
               </div>
             </div>

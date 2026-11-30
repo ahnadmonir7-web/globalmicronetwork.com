@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS payment_methods (
   name TEXT NOT NULL,
   instructions TEXT NOT NULL,
   account_label TEXT NOT NULL,
+  currency_code TEXT NOT NULL DEFAULT 'USD',
+  currency_symbol TEXT NOT NULL DEFAULT '$',
+  exchange_rate REAL NOT NULL DEFAULT 1,
   min_amount_cents INTEGER NOT NULL DEFAULT 500,
   max_amount_cents INTEGER NOT NULL DEFAULT 1000000,
   fee_percent REAL NOT NULL DEFAULT 0,
@@ -74,6 +77,9 @@ CREATE TABLE IF NOT EXISTS deposits (
   user_id TEXT NOT NULL,
   method TEXT NOT NULL,
   amount_cents INTEGER NOT NULL,
+  gateway_currency TEXT NOT NULL DEFAULT 'USD',
+  gateway_symbol TEXT NOT NULL DEFAULT '$',
+  gateway_amount REAL NOT NULL DEFAULT 0,
   reference_code TEXT NOT NULL,
   proof_note TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
@@ -87,6 +93,9 @@ CREATE TABLE IF NOT EXISTS withdrawals (
   destination TEXT NOT NULL,
   amount_cents INTEGER NOT NULL,
   fee_cents INTEGER NOT NULL DEFAULT 0,
+  gateway_currency TEXT NOT NULL DEFAULT 'USD',
+  gateway_symbol TEXT NOT NULL DEFAULT '$',
+  gateway_amount REAL NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at TEXT NOT NULL
 );
@@ -139,6 +148,11 @@ CREATE TABLE IF NOT EXISTS password_reset_requests (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
   requested_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_secrets (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);

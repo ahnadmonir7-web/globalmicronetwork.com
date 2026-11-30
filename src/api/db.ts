@@ -61,6 +61,9 @@ export const SCHEMA_STATEMENTS: string[] = [
     name TEXT NOT NULL,
     instructions TEXT NOT NULL,
     account_label TEXT NOT NULL,
+    currency_code TEXT NOT NULL DEFAULT 'USD',
+    currency_symbol TEXT NOT NULL DEFAULT '$',
+    exchange_rate REAL NOT NULL DEFAULT 1,
     min_amount_cents INTEGER NOT NULL DEFAULT 500,
     max_amount_cents INTEGER NOT NULL DEFAULT 1000000,
     fee_percent REAL NOT NULL DEFAULT 0,
@@ -101,6 +104,9 @@ export const SCHEMA_STATEMENTS: string[] = [
     user_id TEXT NOT NULL,
     method TEXT NOT NULL,
     amount_cents INTEGER NOT NULL,
+    gateway_currency TEXT NOT NULL DEFAULT 'USD',
+    gateway_symbol TEXT NOT NULL DEFAULT '$',
+    gateway_amount REAL NOT NULL DEFAULT 0,
     reference_code TEXT NOT NULL,
     proof_note TEXT,
     status TEXT NOT NULL DEFAULT 'pending',
@@ -113,6 +119,9 @@ export const SCHEMA_STATEMENTS: string[] = [
     destination TEXT NOT NULL,
     amount_cents INTEGER NOT NULL,
     fee_cents INTEGER NOT NULL DEFAULT 0,
+    gateway_currency TEXT NOT NULL DEFAULT 'USD',
+    gateway_symbol TEXT NOT NULL DEFAULT '$',
+    gateway_amount REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending',
     created_at TEXT NOT NULL
   )`,
@@ -160,6 +169,10 @@ export const SCHEMA_STATEMENTS: string[] = [
     user_id TEXT NOT NULL,
     requested_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS app_secrets (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)`,
   `CREATE INDEX IF NOT EXISTS idx_jobs_employer ON jobs(employer_id)`,
   `CREATE INDEX IF NOT EXISTS idx_bookings_worker ON bookings(worker_id)`,
@@ -175,6 +188,15 @@ const SAFE_MIGRATIONS: string[] = [
   `ALTER TABLE users ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE deposits ADD COLUMN proof_note TEXT`,
   `ALTER TABLE announcements ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE payment_methods ADD COLUMN currency_code TEXT NOT NULL DEFAULT 'USD'`,
+  `ALTER TABLE payment_methods ADD COLUMN currency_symbol TEXT NOT NULL DEFAULT '$'`,
+  `ALTER TABLE payment_methods ADD COLUMN exchange_rate REAL NOT NULL DEFAULT 1`,
+  `ALTER TABLE deposits ADD COLUMN gateway_currency TEXT NOT NULL DEFAULT 'USD'`,
+  `ALTER TABLE deposits ADD COLUMN gateway_symbol TEXT NOT NULL DEFAULT '$'`,
+  `ALTER TABLE deposits ADD COLUMN gateway_amount REAL NOT NULL DEFAULT 0`,
+  `ALTER TABLE withdrawals ADD COLUMN gateway_currency TEXT NOT NULL DEFAULT 'USD'`,
+  `ALTER TABLE withdrawals ADD COLUMN gateway_symbol TEXT NOT NULL DEFAULT '$'`,
+  `ALTER TABLE withdrawals ADD COLUMN gateway_amount REAL NOT NULL DEFAULT 0`,
 ];
 
 export async function ensureSchema(db: D1Database): Promise<void> {

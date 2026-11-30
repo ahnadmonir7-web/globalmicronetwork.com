@@ -31,15 +31,17 @@ import {
 } from './components/AdminDashboardViews';
 import {
   AdminCategoriesView,
+  AdminCurrenciesView,
   AdminPaymentMethodsView,
   AdminTransactionsView,
 } from './components/AdminOperationsViews';
 import {
+  AdminAccountView,
   AdminComplaintsView,
   AdminFaqView,
   AdminSettingsView,
 } from './components/AdminSystemViews';
-import { apiRequest, formatCents } from './lib/api';
+import { apiRequest, formatCents, parseCurrenciesJson, setActiveCurrencyConfig } from './lib/api';
 import type {
   AdminNavSection,
   AdminOverviewPayload,
@@ -77,7 +79,9 @@ const ADMIN_TITLES: Record<AdminNavSection, string> = {
   'admin-deposit-methods': 'Deposit Methods',
   'admin-withdrawals': 'Withdrawal Approvals',
   'admin-withdrawal-methods': 'Withdrawal Methods',
+  'admin-currencies': 'Currencies & Exchange Rates',
   'admin-settings': 'Website & Branding Settings',
+  'admin-account': 'Admin Email & Security',
   'admin-faq': 'Manage F.A.Q',
 };
 
@@ -133,6 +137,9 @@ export default function App() {
   const fetchBootstrap = useCallback(async () => {
     try {
       const data = await apiRequest<BootstrapPayload>('/api/bootstrap');
+      const list = parseCurrenciesJson(data.settings?.currencies_json);
+      const defCode = data.settings?.default_currency || 'USD';
+      setActiveCurrencyConfig(list.find((c) => c.code === defCode && c.is_active) || list[0]);
       setBootstrap(data);
       if (data.settings?.site_name) {
         document.title = `${data.settings.site_name} — ${
@@ -289,8 +296,18 @@ export default function App() {
     }
   };
 
+  const currenciesList = parseCurrenciesJson(bootstrap?.settings?.currencies_json);
+  const defaultCurrencyCode = bootstrap?.settings?.default_currency || 'USD';
+  setActiveCurrencyConfig(
+    currenciesList.find((c) => c.code === defaultCurrencyCode && c.is_active) || currenciesList[0]
+  );
+
   const siteName = bootstrap?.settings?.site_name || 'globalmicronetwork.com';
   const logoUrl = bootstrap?.settings?.logo_url || '';
+  const maintenanceMode = bootstrap?.settings?.maintenance_mode === '1';
+  const maintenanceMessage =
+    bootstrap?.settings?.maintenance_message ||
+    'Scheduled maintenance is underway. Please check back shortly.';
   const canAccessAdmin = dashboard.user.role === 'admin';
   const currentTitle =
     workspaceMode === 'admin'
@@ -476,6 +493,16 @@ export default function App() {
             </div>
           </div>
 
+          {maintenanceMode && (
+            <div className="px-4 py-3 rounded-xl bg-amber-100 border border-amber-300 text-amber-950 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3">
+              <span>
+                {canAccessAdmin
+                  ? `Maintenance Banner Enabled (visible to members): ${maintenanceMessage}`
+                  : maintenanceMessage}
+              </span>
+            </div>
+          )}
+
           <div className="flex-1">
           {workspaceMode === 'admin' && canAccessAdmin ? (
             <>
@@ -522,6 +549,7 @@ export default function App() {
                 <AdminPaymentMethodsView
                   token={token}
                   kind="deposit"
+                  currencies={currenciesList}
                   onChanged={fetchBootstrap}
                 />
               )}
@@ -536,14 +564,35 @@ export default function App() {
                 <AdminPaymentMethodsView
                   token={token}
                   kind="withdrawal"
+                  currencies={currenciesList}
                   onChanged={fetchBootstrap}
+                />
+              )}
+              {activeAdminSection === 'admin-currencies' && (
+                <AdminCurrenciesView
+                  token={token}
+                  initialCurrencies={currenciesList}
+                  defaultCurrency={defaultCurrencyCode}
+                  onSaved={fetchBootstrap}
                 />
               )}
               {activeAdminSection === 'admin-settings' && bootstrap && (
                 <AdminSettingsView
                   token={token}
                   initialSettings={bootstrap.settings}
+                  currencies={currenciesList}
                   onSaved={fetchBootstrap}
+                  onOpenCurrencies={() => setActiveAdminSection('admin-currencies')}
+                />
+              )}
+              {activeAdminSection === 'admin-account' && (
+                <AdminAccountView
+                  token={token}
+                  user={dashboard.user}
+                  onUserUpdated={(updatedUser, newToken) => {
+                    if (newToken) setToken(newToken);
+                    setDashboard((prev) => (prev ? { ...prev, user: updatedUser } : prev));
+                  }}
                 />
               )}
               {activeAdminSection === 'admin-faq' && (

@@ -1,11 +1,78 @@
+import type { CurrencyConfig } from '../types';
+
+export const DEFAULT_CURRENCIES: CurrencyConfig[] = [
+  { code: 'USD', name: 'US Dollar', symbol: '$', rate_to_usd: 1, is_active: true },
+  { code: 'BDT', name: 'Bangladeshi Taka', symbol: '৳', rate_to_usd: 120, is_active: true },
+  { code: 'EUR', name: 'Euro', symbol: '€', rate_to_usd: 0.92, is_active: true },
+  { code: 'GBP', name: 'British Pound', symbol: '£', rate_to_usd: 0.79, is_active: true },
+  { code: 'INR', name: 'Indian Rupee', symbol: '₹', rate_to_usd: 84, is_active: true },
+];
+
+let activeCurrency: CurrencyConfig = DEFAULT_CURRENCIES[0];
+
+export function parseCurrenciesJson(raw?: string): CurrencyConfig[] {
+  if (!raw) return DEFAULT_CURRENCIES;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_CURRENCIES;
+    return parsed.filter(
+      (c): c is CurrencyConfig =>
+        Boolean(c && typeof c.code === 'string' && typeof c.symbol === 'string' && Number(c.rate_to_usd) > 0)
+    );
+  } catch {
+    return DEFAULT_CURRENCIES;
+  }
+}
+
+export function setActiveCurrencyConfig(currency: CurrencyConfig | undefined): void {
+  if (currency && Number(currency.rate_to_usd) > 0) {
+    activeCurrency = currency;
+  }
+}
+
+export function getActiveCurrencyConfig(): CurrencyConfig {
+  return activeCurrency;
+}
+
 export function formatCents(cents: number): string {
   const safe = Number.isFinite(cents) ? cents : 0;
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
+  const converted = (safe / 100) * (activeCurrency.rate_to_usd || 1);
+  if (activeCurrency.code === 'USD') {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(converted);
+  }
+  const formatted = new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
-  }).format(safe / 100);
+  }).format(converted);
+  return `${activeCurrency.symbol}${formatted}`;
+}
+
+export function formatGatewayAmount(amount: number, symbol = '$', code = 'USD'): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(safe);
+  return `${symbol}${formatted} ${code}`;
+}
+
+export function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]): void {
+  const escape = (v: string | number) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export function formatShortDate(iso: string | null | undefined): string {

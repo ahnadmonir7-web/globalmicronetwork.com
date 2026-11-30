@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
-import { apiRequest, formatShortDate } from '../lib/api';
-import type { FaqItem, SiteSettings, SupportMessageItem } from '../types';
+import { CheckCircle2, Coins, KeyRound, Mail, Pencil, Plus, ShieldAlert, Trash2, Upload, UserCheck, X } from 'lucide-react';
+import { apiRequest, DEFAULT_CURRENCIES, formatShortDate } from '../lib/api';
+import type { CurrencyConfig, FaqItem, SiteSettings, SupportMessageItem, UserProfile } from '../types';
 import { StatusText } from './DashboardHome';
 
 export const AdminComplaintsView: React.FC<{
@@ -205,8 +205,10 @@ export const AdminComplaintsView: React.FC<{
 export const AdminSettingsView: React.FC<{
   token: string;
   initialSettings: SiteSettings;
+  currencies?: CurrencyConfig[];
   onSaved: () => void;
-}> = ({ token, initialSettings, onSaved }) => {
+  onOpenCurrencies?: () => void;
+}> = ({ token, initialSettings, currencies = DEFAULT_CURRENCIES, onSaved, onOpenCurrencies }) => {
   const [siteName, setSiteName] = useState(initialSettings.site_name || 'globalmicronetwork.com');
   const [tagline, setTagline] = useState(initialSettings.tagline || '');
   const [logoUrl, setLogoUrl] = useState(initialSettings.logo_url || '');
@@ -216,6 +218,19 @@ export const AdminSettingsView: React.FC<{
   const [referralPercent, setReferralPercent] = useState(initialSettings.referral_percent || '5');
   const [requireJobApproval, setRequireJobApproval] = useState(
     initialSettings.require_job_approval === '1'
+  );
+  const [defaultCurrency, setDefaultCurrency] = useState(
+    initialSettings.default_currency || 'USD'
+  );
+  const [supportEmail, setSupportEmail] = useState(
+    initialSettings.support_email || 'support@globalmicronetwork.com'
+  );
+  const [maintenanceMode, setMaintenanceMode] = useState(
+    initialSettings.maintenance_mode === '1'
+  );
+  const [maintenanceMessage, setMaintenanceMessage] = useState(
+    initialSettings.maintenance_message ||
+      'Scheduled maintenance is underway. Withdrawals and job approvals resume shortly.'
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -230,6 +245,13 @@ export const AdminSettingsView: React.FC<{
     setHeroSubtitle(initialSettings.hero_subtitle || '');
     setReferralPercent(initialSettings.referral_percent || '5');
     setRequireJobApproval(initialSettings.require_job_approval === '1');
+    setDefaultCurrency(initialSettings.default_currency || 'USD');
+    setSupportEmail(initialSettings.support_email || 'support@globalmicronetwork.com');
+    setMaintenanceMode(initialSettings.maintenance_mode === '1');
+    setMaintenanceMessage(
+      initialSettings.maintenance_message ||
+        'Scheduled maintenance is underway. Withdrawals and job approvals resume shortly.'
+    );
   }, [initialSettings]);
 
   const handleFileUpload = (
@@ -274,9 +296,13 @@ export const AdminSettingsView: React.FC<{
           hero_subtitle: heroSubtitle,
           referral_percent: Number(referralPercent),
           require_job_approval: requireJobApproval,
+          default_currency: defaultCurrency,
+          support_email: supportEmail,
+          maintenance_mode: maintenanceMode,
+          maintenance_message: maintenanceMessage,
         },
       });
-      setSavedMsg('Website branding and platform settings saved.');
+      setSavedMsg('Website branding, currency display, and platform rules saved.');
       onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
@@ -450,39 +476,111 @@ export const AdminSettingsView: React.FC<{
         </div>
       </section>
 
-      {/* Marketplace Rules */}
+      {/* Marketplace Rules & Currency Display */}
       <section className="bg-white border border-amber-200 rounded-xl overflow-hidden luminous-card">
-        <div className="bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 px-6 py-3.5 text-slate-950">
-          <h2 className="font-display text-base font-bold">Marketplace Rules</h2>
+        <div className="bg-gradient-to-r from-amber-300 via-yellow-300 to-amber-400 px-6 py-3.5 text-slate-950 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-base font-bold">Marketplace Rules, Currency &amp; Maintenance</h2>
+          {onOpenCurrencies && (
+            <button
+              type="button"
+              onClick={onOpenCurrencies}
+              className="px-3 py-1 bg-slate-950 hover:bg-slate-800 text-amber-300 text-xs font-semibold rounded-md inline-flex items-center gap-1.5"
+            >
+              <Coins className="w-3.5 h-3.5" />
+              <span>Manage Currencies &amp; BDT Rates</span>
+            </button>
+          )}
         </div>
 
-        <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1.5">
-              Referral Commission (%)
-            </label>
-            <input
-              type="number"
-              min="0"
-              max="50"
-              required
-              value={referralPercent}
-              onChange={(e) => setReferralPercent(e.target.value)}
-              className="w-full px-3.5 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
-            />
+        <div className="p-6 space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Platform Display Currency
+              </label>
+              <select
+                value={defaultCurrency}
+                onChange={(e) => setDefaultCurrency(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg font-medium"
+              >
+                {currencies
+                  .filter((c) => c.is_active)
+                  .map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.symbol} {c.code} — {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Support Contact Email
+              </label>
+              <input
+                type="email"
+                value={supportEmail}
+                onChange={(e) => setSupportEmail(e.target.value)}
+                placeholder="support@globalmicronetwork.com"
+                className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Referral Commission (%)
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="50"
+                required
+                value={referralPercent}
+                onChange={(e) => setReferralPercent(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
           </div>
 
-          <label className="flex items-start gap-2.5 pt-4 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={requireJobApproval}
-              onChange={(e) => setRequireJobApproval(e.target.checked)}
-              className="mt-0.5 rounded border-sky-300 text-emerald-600"
-            />
-            <span className="text-sm text-slate-700">
-              Require admin approval before user-created jobs appear on Find Jobs
-            </span>
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+            <label className="flex items-start gap-2.5 p-3.5 rounded-lg bg-sky-50/60 border border-sky-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={requireJobApproval}
+                onChange={(e) => setRequireJobApproval(e.target.checked)}
+                className="mt-0.5 rounded border-sky-300 text-emerald-600"
+              />
+              <span className="text-sm text-slate-700">
+                Require admin approval before user-created jobs appear on Find Jobs
+              </span>
+            </label>
+
+            <label className="flex items-start gap-2.5 p-3.5 rounded-lg bg-rose-50/60 border border-rose-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={maintenanceMode}
+                onChange={(e) => setMaintenanceMode(e.target.checked)}
+                className="mt-0.5 rounded border-rose-300 text-rose-600"
+              />
+              <span className="text-sm text-slate-800">
+                <strong>Maintenance Notice Mode</strong> — Display maintenance banner to visitors and members
+              </span>
+            </label>
+          </div>
+
+          {maintenanceMode && (
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Maintenance Notice Message
+              </label>
+              <input
+                type="text"
+                value={maintenanceMessage}
+                onChange={(e) => setMaintenanceMessage(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm bg-rose-50/50 border border-rose-200 rounded-lg"
+              />
+            </div>
+          )}
         </div>
       </section>
 
@@ -496,6 +594,208 @@ export const AdminSettingsView: React.FC<{
         </button>
       </div>
     </form>
+  );
+};
+
+export const AdminAccountView: React.FC<{
+  token: string;
+  user: UserProfile;
+  onUserUpdated: (user: UserProfile, newToken?: string) => void;
+}> = ({ token, user, onUserUpdated }) => {
+  const [fullName, setFullName] = useState(user.full_name);
+  const [username, setUsername] = useState(user.username);
+  const [email, setEmail] = useState(user.email);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setFullName(user.full_name);
+    setUsername(user.username);
+    setEmail(user.email);
+  }, [user]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSavedMsg(null);
+    if (newPassword && newPassword !== confirmPassword) {
+      setError('New password and confirmation do not match.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await apiRequest<{ user: UserProfile; token: string }>('/api/admin/account', {
+        method: 'PATCH',
+        token,
+        body: {
+          full_name: fullName,
+          username,
+          email,
+          current_password: currentPassword || undefined,
+          new_password: newPassword || undefined,
+        },
+      });
+      onUserUpdated(res.user, res.token);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSavedMsg('Administrator profile, email, and credentials updated successfully.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update admin account.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="max-w-3xl space-y-6">
+      <div className="bg-white border border-sky-200 rounded-xl overflow-hidden luminous-card">
+        <div className="bg-gradient-to-r from-sky-600 via-cyan-600 to-emerald-600 px-6 py-4 text-white flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <KeyRound className="w-5 h-5 text-amber-300" />
+            <div>
+              <h2 className="font-display text-base font-bold">
+                Admin Profile, Email &amp; Login Security
+              </h2>
+              <p className="text-xs text-white/90">
+                Change your administrator display name, login username, email address, and password.
+              </p>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded bg-amber-300 text-slate-950 text-xs font-extrabold uppercase">
+            Active Admin
+          </span>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6 space-y-5">
+          {error && (
+            <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+          {savedMsg && (
+            <div className="px-4 py-3 rounded-lg bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>{savedMsg}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Admin Full Name
+              </label>
+              <div className="relative">
+                <UserCheck className="w-4 h-4 text-sky-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full pl-9 pr-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Admin Username
+              </label>
+              <input
+                type="text"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                className="w-full px-3.5 py-2 text-sm font-mono bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-slate-700 mb-1.5">
+              Admin Login Email
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-sky-600 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full pl-9 pr-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-sky-100 space-y-4">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">Change Password &amp; Verification</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Current password is required when updating your username, email, or setting a new password. Leave new password blank to keep your current one.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                Current Password
+              </label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Enter current admin password to confirm changes"
+                className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  New Password (optional)
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Min 8 characters"
+                  className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1.5">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter new password"
+                  className="w-full px-3.5 py-2 text-sm bg-sky-50/40 border border-sky-200 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-6 py-2.5 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-60 text-white text-sm font-semibold rounded-lg shadow-xs"
+            >
+              {saving ? 'Updating Admin Account...' : 'Save Admin Credentials'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 };
 

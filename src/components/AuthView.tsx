@@ -298,8 +298,13 @@ export const AuthView: React.FC<AuthViewProps> = ({
             )}
 
             {portal === 'admin' ? (
+              bootstrap === null ? (
+                <div className="py-8 text-center text-sm font-medium text-sky-950">
+                  Checking administrator setup status...
+                </div>
+              ) : (
               <>
-                {!bootstrap?.admin_claimed && !bootstrap?.admin_passcode_configured ? (
+                {!bootstrap.admin_claimed && !bootstrap.admin_passcode_configured ? (
                   <>
                     <div className="text-center mb-4">
                       <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 mb-1">
@@ -492,6 +497,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
                   </>
                 )}
               </>
+              )
             ) : mode === 'login' && (
               <>
                 <h2 className="text-center text-sm font-semibold text-slate-900 mb-5">

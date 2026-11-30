@@ -25,8 +25,18 @@ export type AdminNavSection =
   | 'admin-deposit-methods'
   | 'admin-withdrawals'
   | 'admin-withdrawal-methods'
+  | 'admin-currencies'
   | 'admin-settings'
+  | 'admin-account'
   | 'admin-faq';
+
+export interface CurrencyConfig {
+  code: string;
+  name: string;
+  symbol: string;
+  rate_to_usd: number;
+  is_active: boolean;
+}
 
 export interface SiteSettings {
   site_name: string;
@@ -37,6 +47,11 @@ export interface SiteSettings {
   hero_subtitle: string;
   referral_percent: string;
   require_job_approval: string;
+  default_currency?: string;
+  currencies_json?: string;
+  support_email?: string;
+  maintenance_mode?: string;
+  maintenance_message?: string;
 }
 
 export interface CategoryItem {
@@ -55,6 +70,9 @@ export interface PaymentMethodItem {
   name: string;
   instructions: string;
   account_label: string;
+  currency_code?: string;
+  currency_symbol?: string;
+  exchange_rate?: number;
   min_amount_cents: number;
   max_amount_cents: number;
   fee_percent: number;
@@ -205,6 +223,9 @@ export interface DepositItem {
   email?: string;
   method: string;
   amount_cents: number;
+  gateway_currency?: string;
+  gateway_symbol?: string;
+  gateway_amount?: number;
   reference_code: string;
   proof_note?: string | null;
   status: 'pending' | 'completed' | 'rejected';
@@ -220,6 +241,9 @@ export interface WithdrawalItem {
   destination: string;
   amount_cents: number;
   fee_cents: number;
+  gateway_currency?: string;
+  gateway_symbol?: string;
+  gateway_amount?: number;
   status: 'pending' | 'completed' | 'rejected';
   created_at: string;
 }

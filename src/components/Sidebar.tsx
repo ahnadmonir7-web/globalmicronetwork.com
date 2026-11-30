@@ -22,6 +22,8 @@ import {
   Landmark,
   ChevronDown,
   ChevronUp,
+  Coins,
+  KeyRound,
 } from 'lucide-react';
 import type { AdminNavSection, NavSection } from '../types';
 
@@ -180,12 +182,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Withdrawal Gateways',
           icon: Wallet,
         },
+        {
+          id: 'admin-currencies' as AdminNavSection,
+          label: 'Currencies & BDT',
+          icon: Coins,
+        },
       ],
     },
     {
       label: 'Platform Control',
       items: [
         { id: 'admin-settings' as AdminNavSection, label: 'Brand & Site Settings', icon: Settings },
+        { id: 'admin-account' as AdminNavSection, label: 'Admin Email & Security', icon: KeyRound },
         { id: 'admin-faq' as AdminNavSection, label: 'FAQ Manager', icon: HelpCircle },
       ],
     },

@@ -16,6 +16,14 @@ export async function ensureSeeded(db: D1Database): Promise<void> {
 async function runSeed(db: D1Database): Promise<void> {
   const now = new Date().toISOString();
 
+  const defaultCurrencies = JSON.stringify([
+    { code: 'USD', name: 'US Dollar', symbol: '$', rate_to_usd: 1, is_active: true },
+    { code: 'BDT', name: 'Bangladeshi Taka', symbol: '৳', rate_to_usd: 120, is_active: true },
+    { code: 'EUR', name: 'Euro', symbol: '€', rate_to_usd: 0.92, is_active: true },
+    { code: 'GBP', name: 'British Pound', symbol: '£', rate_to_usd: 0.79, is_active: true },
+    { code: 'INR', name: 'Indian Rupee', symbol: '₹', rate_to_usd: 84, is_active: true },
+  ]);
+
   // 1. Seed default site_settings if empty (and migrate default TaskHarbor name if unchanged)
   const existingSetting = await db.prepare('SELECT key FROM site_settings LIMIT 1').first();
   if (!existingSetting) {
@@ -31,6 +39,11 @@ async function runSeed(db: D1Database): Promise<void> {
       ],
       ['referral_percent', '5'],
       ['require_job_approval', '0'],
+      ['default_currency', 'USD'],
+      ['currencies_json', defaultCurrencies],
+      ['support_email', 'support@globalmicronetwork.com'],
+      ['maintenance_mode', '0'],
+      ['maintenance_message', 'Scheduled platform maintenance is in progress. Please check back shortly.'],
     ];
     for (const [k, v] of defaults) {
       await db
@@ -39,6 +52,19 @@ async function runSeed(db: D1Database): Promise<void> {
         .run();
     }
   } else {
+    const ensureDefaults: [string, string][] = [
+      ['default_currency', 'USD'],
+      ['currencies_json', defaultCurrencies],
+      ['support_email', 'support@globalmicronetwork.com'],
+      ['maintenance_mode', '0'],
+      ['maintenance_message', 'Scheduled platform maintenance is in progress. Please check back shortly.'],
+    ];
+    for (const [k, v] of ensureDefaults) {
+      await db
+        .prepare('INSERT OR IGNORE INTO site_settings (key, value) VALUES (?, ?)')
+        .bind(k, v)
+        .run();
+    }
     await db
       .prepare(
         "UPDATE site_settings SET value = 'globalmicronetwork.com' WHERE key = 'site_name' AND value = 'TaskHarbor'"

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { apiRequest, formatCents, formatShortDate } from '../lib/api';
+import { apiRequest, formatCents, formatGatewayAmount, formatShortDate } from '../lib/api';
 import type { DepositItem, NavSection, PaymentMethodItem, WithdrawalItem } from '../types';
 import { StatusText } from './DashboardHome';
 
@@ -85,7 +85,12 @@ export const DepositsView: React.FC<DepositsViewProps> = ({ token, onNavigate })
                       <StatusText status={dep.status} />
                     </td>
                     <td className="py-3.5 px-6 text-right font-mono font-bold tabular-nums text-emerald-700">
-                      {formatCents(dep.amount_cents)}
+                      <div>{formatCents(dep.amount_cents)}</div>
+                      {dep.gateway_currency && dep.gateway_currency !== 'USD' && dep.gateway_amount ? (
+                        <div className="text-[11px] font-semibold text-sky-700">
+                          {formatGatewayAmount(dep.gateway_amount, dep.gateway_symbol, dep.gateway_currency)}
+                        </div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -129,6 +134,17 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
   }, [depositMethods, methodId]);
 
   const selectedMethod = depositMethods.find((m) => m.id === methodId) || depositMethods[0];
+  const gwCode = (selectedMethod?.currency_code || 'USD').toUpperCase();
+  const gwSymbol = selectedMethod?.currency_symbol || '$';
+  const gwRate = Number(selectedMethod?.exchange_rate) > 0 ? Number(selectedMethod?.exchange_rate) : 1;
+  const minLocal = selectedMethod ? Number(((selectedMethod.min_amount_cents / 100) * gwRate).toFixed(2)) : 5;
+  const maxLocal = selectedMethod ? Number(((selectedMethod.max_amount_cents / 100) * gwRate).toFixed(2)) : 5000;
+
+  useEffect(() => {
+    if (!selectedMethod) return;
+    const suggested = Math.max(minLocal, Number((25 * gwRate).toFixed(0)));
+    setAmountDollars(String(suggested));
+  }, [selectedMethod?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,13 +153,13 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
     setSuccess(null);
     setLoading(true);
     try {
-      const amountCents = Math.round(Number(amountDollars) * 100);
+      const gatewayAmount = Number(amountDollars);
       const res = await apiRequest<{ deposit: DepositItem }>('/api/deposits', {
         method: 'POST',
         token,
         body: {
           method_id: selectedMethod.id,
-          amount_cents: amountCents,
+          gateway_amount: gatewayAmount,
           reference_code: referenceCode,
           proof_note: proofNote,
         },
@@ -152,7 +168,11 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
       setSuccess(
         res.deposit.status === 'completed'
           ? `${formatCents(res.deposit.amount_cents)} credited to your Available Balance.`
-          : `Deposit request ${res.deposit.reference_code} submitted for admin verification.`
+          : `Deposit request ${res.deposit.reference_code} (${formatGatewayAmount(
+              gatewayAmount,
+              gwSymbol,
+              gwCode
+            )}) submitted for admin verification.`
       );
       setReferenceCode('');
       setProofNote('');
@@ -162,6 +182,9 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
       setLoading(false);
     }
   };
+
+  const presetUsdAmounts = [10, 25, 50, 100];
+  const convertedUsdEquivalent = Math.round((Number(amountDollars || 0) / gwRate) * 100);
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -216,51 +239,82 @@ export const NewDepositView: React.FC<NewDepositProps> = ({
                 onChange={(e) => setMethodId(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg text-slate-900"
               >
-                {depositMethods.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({formatCents(m.min_amount_cents)} – {formatCents(m.max_amount_cents)})
-                  </option>
-                ))}
+                {depositMethods.map((m) => {
+                  const mCode = (m.currency_code || 'USD').toUpperCase();
+                  const mSymbol = m.currency_symbol || '$';
+                  const mRate = Number(m.exchange_rate) > 0 ? Number(m.exchange_rate) : 1;
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({mCode} · {mSymbol}
+                      {((m.min_amount_cents / 100) * mRate).toFixed(0)} – {mSymbol}
+                      {((m.max_amount_cents / 100) * mRate).toFixed(0)})
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
             {selectedMethod && (
               <div className="p-4 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-slate-800 leading-relaxed space-y-1">
-                <div className="font-semibold text-slate-950">Payment Instructions</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-950">Payment Instructions</span>
+                  {gwCode !== 'USD' && (
+                    <span className="font-mono font-bold text-sky-800 bg-white px-2 py-0.5 rounded border border-amber-200">
+                      1 USD = {gwRate} {gwCode} ({gwSymbol})
+                    </span>
+                  )}
+                </div>
                 <p>{selectedMethod.instructions}</p>
               </div>
             )}
 
             <div>
               <label htmlFor="dep-amount" className="block text-sm font-medium text-slate-700 mb-1.5">
-                Amount (USD)
+                Amount ({gwCode} {gwSymbol})
               </label>
               <div className="flex flex-wrap gap-2 mb-2.5">
-                {['10', '25', '50', '100'].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setAmountDollars(preset)}
-                    className={`px-3.5 py-1.5 text-xs font-mono font-semibold rounded-md border transition-colors ${
-                      amountDollars === preset
-                        ? 'bg-amber-300 text-slate-950 border-amber-400'
-                        : 'bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100'
-                    }`}
-                  >
-                    ${preset}
-                  </button>
-                ))}
+                {presetUsdAmounts.map((usdPreset) => {
+                  const localVal = String(Math.round(usdPreset * gwRate));
+                  return (
+                    <button
+                      key={usdPreset}
+                      type="button"
+                      onClick={() => setAmountDollars(localVal)}
+                      className={`px-3.5 py-1.5 text-xs font-mono font-semibold rounded-md border transition-colors ${
+                        amountDollars === localVal
+                          ? 'bg-amber-300 text-slate-950 border-amber-400'
+                          : 'bg-sky-50 text-sky-900 border-sky-200 hover:bg-sky-100'
+                      }`}
+                    >
+                      {gwSymbol}
+                      {localVal}
+                    </button>
+                  );
+                })}
               </div>
               <input
                 id="dep-amount"
                 type="number"
-                min={selectedMethod ? selectedMethod.min_amount_cents / 100 : 5}
-                step="1"
+                min={minLocal}
+                max={maxLocal}
+                step="any"
                 required
                 value={amountDollars}
                 onChange={(e) => setAmountDollars(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-sky-50/40 border border-sky-200 rounded-lg text-slate-900"
               />
+              <div className="mt-1.5 flex items-center justify-between text-xs text-slate-600 font-mono">
+                <span>
+                  Limits: {gwSymbol}
+                  {minLocal} – {gwSymbol}
+                  {maxLocal} {gwCode}
+                </span>
+                {gwCode !== 'USD' && (
+                  <span className="font-semibold text-emerald-700">
+                    Escrow Credit: {formatCents(convertedUsdEquivalent)}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div>
@@ -397,7 +451,12 @@ export const WithdrawalsView: React.FC<{
                       {formatCents(wd.fee_cents)}
                     </td>
                     <td className="py-3.5 px-6 text-right font-mono font-bold tabular-nums text-emerald-700">
-                      {formatCents(wd.amount_cents)}
+                      <div>{formatCents(wd.amount_cents)}</div>
+                      {wd.gateway_currency && wd.gateway_currency !== 'USD' && wd.gateway_amount ? (
+                        <div className="text-[11px] font-semibold text-sky-700">
+                          Net {formatGatewayAmount(wd.gateway_amount, wd.gateway_symbol, wd.gateway_currency)}
+                        </div>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -443,6 +502,17 @@ export const WithdrawalBalanceView: React.FC<WithdrawalBalanceProps> = ({
 
   const selectedMethod =
     withdrawalMethods.find((m) => m.id === methodId) || withdrawalMethods[0];
+  const wdCode = (selectedMethod?.currency_code || 'USD').toUpperCase();
+  const wdSymbol = selectedMethod?.currency_symbol || '$';
+  const wdRate = Number(selectedMethod?.exchange_rate) > 0 ? Number(selectedMethod?.exchange_rate) : 1;
+  const wdMinLocal = selectedMethod
+    ? Number(((selectedMethod.min_amount_cents / 100) * wdRate).toFixed(2))
+    : 5;
+
+  useEffect(() => {
+    if (!selectedMethod) return;
+    setAmountDollars(String(wdMinLocal));
+  }, [selectedMethod?.id]);
 
   const handleWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -456,7 +526,7 @@ export const WithdrawalBalanceView: React.FC<WithdrawalBalanceProps> = ({
         body: {
           method_id: selectedMethod.id,
           destination,
-          amount_cents: Math.round(Number(amountDollars) * 100),
+          gateway_amount: Number(amountDollars),
         },
       });
       setDestination('');
@@ -497,6 +567,10 @@ export const WithdrawalBalanceView: React.FC<WithdrawalBalanceProps> = ({
     }
   };
 
+  const wdGrossCents = Math.round((Number(amountDollars || 0) / wdRate) * 100);
+  const wdFeePercent = selectedMethod ? selectedMethod.fee_percent : 0;
+  const wdNetLocal = Number(amountDollars || 0) * (1 - wdFeePercent / 100);
+
   return (
     <div className="space-y-6">
       {feedback && (
@@ -530,7 +604,7 @@ export const WithdrawalBalanceView: React.FC<WithdrawalBalanceProps> = ({
               <h2 className="font-display text-base font-bold">Request Payout</h2>
               <p className="text-xs text-white/90 mt-0.5">
                 {selectedMethod
-                  ? `Min ${formatCents(selectedMethod.min_amount_cents)} · ${selectedMethod.fee_percent}% processing fee`
+                  ? `Min ${wdSymbol}${wdMinLocal} ${wdCode} · ${selectedMethod.fee_percent}% processing fee`
                   : 'Select an active payout method'}
               </p>
             </div>
@@ -553,17 +627,28 @@ export const WithdrawalBalanceView: React.FC<WithdrawalBalanceProps> = ({
                 onChange={(e) => setMethodId(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm bg-sky-50/40 border border-sky-200 rounded-lg text-slate-900"
               >
-                {withdrawalMethods.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name} ({m.fee_percent}% fee · Min {formatCents(m.min_amount_cents)})
-                  </option>
-                ))}
+                {withdrawalMethods.map((m) => {
+                  const mCode = (m.currency_code || 'USD').toUpperCase();
+                  const mSymbol = m.currency_symbol || '$';
+                  const mRate = Number(m.exchange_rate) > 0 ? Number(m.exchange_rate) : 1;
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({mCode} · {m.fee_percent}% fee · Min {mSymbol}
+                      {((m.min_amount_cents / 100) * mRate).toFixed(0)})
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
             {selectedMethod && (
-              <div className="p-3.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-slate-800">
-                {selectedMethod.instructions}
+              <div className="p-3.5 rounded-lg bg-amber-50/80 border border-amber-200 text-xs text-slate-800 space-y-1">
+                {wdCode !== 'USD' && (
+                  <div className="font-mono font-bold text-sky-900">
+                    Rate: 1 USD = {wdRate} {wdCode} ({wdSymbol})
+                  </div>
+                )}
+                <div>{selectedMethod.instructions}</div>
               </div>
             )}
 
@@ -584,18 +669,25 @@ export const WithdrawalBalanceView: React.FC<WithdrawalBalanceProps> = ({
 
             <div>
               <label htmlFor="wd-amount" className="block text-sm font-medium text-slate-700 mb-1.5">
-                Amount (USD)
+                Amount ({wdCode} {wdSymbol})
               </label>
               <input
                 id="wd-amount"
                 type="number"
-                min={selectedMethod ? selectedMethod.min_amount_cents / 100 : 5}
-                step="0.50"
+                min={wdMinLocal}
+                step="any"
                 required
                 value={amountDollars}
                 onChange={(e) => setAmountDollars(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums bg-sky-50/40 border border-sky-200 rounded-lg text-slate-900"
               />
+              <div className="mt-1.5 flex items-center justify-between text-xs text-slate-600 font-mono">
+                <span>Deducted: {formatCents(wdGrossCents)}</span>
+                <span className="font-bold text-emerald-700">
+                  Net You Receive: {wdSymbol}
+                  {wdNetLocal.toFixed(2)} {wdCode}
+                </span>
+              </div>
             </div>
 
             <button
